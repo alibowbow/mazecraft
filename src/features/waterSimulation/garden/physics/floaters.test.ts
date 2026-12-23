@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { createGardenDesign } from '../designs'
+import { createGardenDesign } from '../collection'
 import { compileGarden } from '../layout'
 import { GardenSimulation } from '../simulation'
 import { loadRapier, type Rapier } from './floaters'

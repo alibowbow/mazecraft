@@ -172,8 +172,12 @@ export function buildGardenSolids(layout: GardenLayout): GardenSolids {
   for (const vessel of layout.vessels) {
     const { spec } = vessel
     // Rim, maze walls and islands: one continuous cast from the ground up.
+    // The crown stays slimmer than half the thinnest wall: insetting the
+    // outline by more than that would erase the wall itself.
+    const thinnest = Math.min(spec.rimWidth, spec.wallWidth, ...spec.walls.map(wall => wall.width ?? spec.wallWidth))
+    const crown = Math.min(0.11, thinnest * 0.38)
     for (const region of vessel.walls) {
-      const solid = roundedSolid(region, 0, vessel.top, 0.11, spec.floor)
+      const solid = roundedSolid(region, 0, vessel.top, crown, spec.floor)
       if (solid) walls.push(solid)
     }
     // Beds: the full interior at the lowest level, raised terraces for upper

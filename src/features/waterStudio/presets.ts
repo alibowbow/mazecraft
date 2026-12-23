@@ -24,11 +24,11 @@ export interface WaterStudioPreset extends WaterStudioSize {
 }
 
 export const WATER_STUDIO_PRESETS: readonly WaterStudioPreset[] = [
-  { id: 'atelier', name: '포슬린 가든', caption: '분수 섬과 나선을 지나 세 번 넘쳐 흐르는 도자기 미로', rows: 10, cols: 10 },
-  { id: 'cascade', name: '캐스케이드', caption: '세 개의 미로 수반을 계단처럼 타고 내려오는 폭포', rows: 8, cols: 6 },
-  { id: 'split', name: '트윈 플로우', caption: '양쪽 수반으로 갈라졌다 한곳에서 다시 만나는 물', rows: 8, cols: 8 },
-  { id: 'serpentine', name: '리본', caption: '물결 벽 사이를 지그재그로 흘러 네 번 떨어지는 수로', rows: 8, cols: 6 },
-  { id: 'garden', name: '워터 가든', caption: '중앙 분수에서 동심원 미로를 따라 퍼져 나가는 원형 정원', rows: 8, cols: 8 },
+  { id: 'atelier', name: '포슬린 가든', caption: '소나무를 향해 감겨 들어갔다 되돌아 나오는 이중 나선 도자기 궁정', rows: 10, cols: 10 },
+  { id: 'cascade', name: '캐스케이드', caption: '언덕의 다랑논을 다섯 가지 폭포로 건너 내려오는 물', rows: 8, cols: 6 },
+  { id: 'split', name: '트윈 플로우', caption: '쌍둥이 나선으로 갈라져 거울 연못에서 다시 만나는 대칭 정원', rows: 8, cols: 8 },
+  { id: 'serpentine', name: '리본', caption: '잔디 위를 굽이치다 스크류를 타고 올라 물길 위를 나는 개울', rows: 8, cols: 6 },
+  { id: 'garden', name: '워터 가든', caption: '세 층의 고리로 번져 꽃잎 해자에 고이는 연꽃 만다라', rows: 8, cols: 8 },
 ]
 
 function validateSize({ rows, cols }: WaterStudioSize): void {

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { PlantKind } from './designs'
+import { createTuftMaterial, tuftGeometry, tuftGroup, type TuftKind, type TuftPlacement } from './tufts'
 
 interface Instance { matrix: THREE.Matrix4; color: THREE.Color }
 
@@ -43,18 +44,21 @@ function pebbleGeometry(): THREE.BufferGeometry {
 
 const UP = new THREE.Vector3(0, 1, 0)
 
+/** Low planting, built as whole clumps. */
+const TUFTS: Partial<Record<PlantKind, TuftKind>> = { grass: 'grass', fern: 'fern', rosemary: 'shrub', flowers: 'flowers' }
+
 /**
- * Instanced garden planting: olive sprays, rosemary, ferns and river stones.
+ * Instanced garden planting: olive sprays, river stones and soft low clumps.
  * Leaves are real double-sided blades that cast shadows; a soft back-light
  * term lets sunlight glow through them.
  */
 export class GardenPlants {
   readonly group = new THREE.Group()
   private readonly leaves: Instance[] = []
-  private readonly needles: Instance[] = []
   private readonly fronds: Instance[] = []
   private readonly stems: Instance[] = []
   private readonly stones: Instance[] = []
+  private readonly tufts = new Map<string, { kind: TuftKind; variant: number; list: TuftPlacement[] }>()
   private readonly disposables: { dispose(): void }[] = []
   private readonly quaternion = new THREE.Quaternion()
   private readonly twist = new THREE.Quaternion()
@@ -74,6 +78,15 @@ export class GardenPlants {
   }
 
   add(kind: PlantKind, x: number, y: number, z: number, scale: number, seed: number): void {
+    const tuft = TUFTS[kind]
+    if (tuft) {
+      for (const placement of tuftGroup(tuft, x, y, z, scale, seed)) {
+        const key = `${tuft}-${placement.variant}`, batch = this.tufts.get(key)
+        if (batch) batch.list.push(placement)
+        else this.tufts.set(key, { kind: tuft, variant: placement.variant, list: [placement] })
+      }
+      return
+    }
     const root = new THREE.Vector3(x, y, z)
     if (kind === 'stones') {
       for (let i = 0; i < 5; i++) {
@@ -108,28 +121,6 @@ export class GardenPlants {
       }
       return
     }
-    if (kind === 'rosemary') {
-      const base = new THREE.Color('#566e4b')
-      for (let stalk = 0; stalk < 16; stalk++) {
-        const azimuth = stalk * 2.399 + seed, tall = (0.45 + hash(seed + stalk) * 0.45) * scale
-        const start = root.clone().add(new THREE.Vector3(Math.cos(azimuth) * 0.12 * scale, Math.sin(azimuth) * 0.12 * scale, 0))
-        const lean = new THREE.Vector3(Math.cos(azimuth), Math.sin(azimuth), 0).multiplyScalar(0.18 * scale)
-        let before = start
-        for (let node = 1; node <= 10; node++) {
-          const t = node / 10
-          const point = start.clone().addScaledVector(lean, t * t).add(new THREE.Vector3(0, 0, tall * t))
-          this.stem(before, point, (0.011 - t * 0.005) * scale)
-          for (let k = 0; k < 4; k++) {
-            const a = azimuth + node * 0.8 + k * Math.PI / 2
-            const direction = new THREE.Vector3(Math.cos(a) * 0.75, Math.sin(a) * 0.75, 0.55)
-            const tint = base.clone().offsetHSL(0, 0, (hash(stalk * 13 + node + k) - 0.5) * 0.1)
-            this.put(this.needles, point.clone(), direction, a, new THREE.Vector3(0.026 * scale / 0.17, 0.12 * scale, 0.1 * scale), tint)
-          }
-          before = point
-        }
-      }
-      return
-    }
     // Fern: arching pinnate fronds.
     const base = new THREE.Color('#6a8f3c')
     for (let frond = 0; frond < 9; frond++) {
@@ -154,7 +145,7 @@ export class GardenPlants {
   }
 
   build(): void {
-    const blade = bladeGeometry(), needle = bladeGeometry(4, 0.17, 0.01, 0.02), leaflet = bladeGeometry(5, 0.2, 0.02, 0.04)
+    const blade = bladeGeometry(), leaflet = bladeGeometry(5, 0.2, 0.02, 0.04)
     const twig = new THREE.CylinderGeometry(0.7, 1, 1, 6, 1)
     const pebble = pebbleGeometry()
     const foliage = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.7 })
@@ -179,7 +170,7 @@ export class GardenPlants {
           diffuseColor.rgb *= 0.9 + mineral * 0.1 + grain * 0.12;`)
     }
     stone.customProgramCacheKey = () => 'garden-stone-v1'
-    this.disposables.push(blade, needle, leaflet, twig, pebble, foliage, bark, stone)
+    this.disposables.push(blade, leaflet, twig, pebble, foliage, bark, stone)
     const assemble = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material, list: Instance[]) => {
       if (!list.length) return
       const mesh = new THREE.InstancedMesh(geometry, material, list.length)
@@ -192,10 +183,17 @@ export class GardenPlants {
       this.disposables.push(mesh)
     }
     assemble('olive-leaves', blade, foliage, this.leaves)
-    assemble('rosemary-needles', needle, foliage, this.needles)
     assemble('fern-leaflets', leaflet, foliage, this.fronds)
     assemble('woody-stems', twig, bark, this.stems)
     assemble('river-stones', pebble, stone, this.stones)
+    if (!this.tufts.size) return
+    const soft = createTuftMaterial()
+    this.disposables.push(soft)
+    for (const [key, { kind, variant, list }] of this.tufts) {
+      const geometry = tuftGeometry(kind, variant)
+      this.disposables.push(geometry)
+      assemble(`tuft-${key}`, geometry, soft, list)
+    }
   }
 
   dispose(): void {

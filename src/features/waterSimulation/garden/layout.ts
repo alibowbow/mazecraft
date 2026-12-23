@@ -1,5 +1,6 @@
 import type { GardenKey } from './index'
-import { createGardenDesign, SOURCE_THROW, type ChuteSpec, type GardenDesign, type GardenId, type LiftSpec, type SiphonSpec, type Vec3, type VesselSpec } from './designs'
+import { createGardenDesign } from './collection'
+import { SOURCE_THROW, type ChuteSpec, type GardenDesign, type GardenId, type LiftSpec, type SiphonSpec, type Vec3, type VesselSpec } from './designs'
 import {
   boundsOf, difference, offset, polygon, regionArea, regionContains, regions, simplifyRing, soften, strokes, union,
   type Bounds, type Region, type Shape2, type Vec2,

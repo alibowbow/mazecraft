@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GARDEN_IDS, createGardenDesign } from './designs'
+import { GARDEN_IDS, createGardenDesign } from './collection'
 import { compileGarden, type GardenLayout } from './layout'
 import { GardenSimulation } from './simulation'
 import { tipperLowest } from './mechanics'
@@ -109,14 +109,15 @@ describe.each(GARDEN_IDS)('%s water garden', { timeout: 120_000 }, id => {
     expect(layout.source.lipZ).toBeGreaterThan(layout.pools[layout.source.pool].brim + 0.2)
   })
 
-  it('runs a long journey through chutes, a noria and a siphon', () => {
+  it('carries its channels clear of every rim and its lifts uphill', () => {
     for (const edge of layout.edges) if (edge.path) {
       const end = edge.path[edge.path.length - 1]
       if (edge.kind !== 'siphon') expect(end[2], `${edge.kind} ${edge.index} clears the rim it pours over`).toBeGreaterThan(layout.pools[edge.b].brim + 0.1)
     }
     for (const lift of layout.lifts) {
       const edge = layout.edges[lift.edge]
-      expect(layout.pools[edge.b].floor, 'the noria lifts water uphill').toBeGreaterThan(layout.pools[edge.a].brim + 1)
+      expect(edge.path![0][2], 'the machine lifts water uphill').toBeGreaterThan(layout.pools[edge.a].brim + 1)
+      if (lift.kind === 'screw') continue
       // The whole wheel, frames included, stands inside its own sump.
       const sump = layout.vessels[layout.pools[lift.pool].vessel]
       const [dx, dy] = lift.direction, reach = lift.width / 2 + 0.52
@@ -165,7 +166,7 @@ describe.each(GARDEN_IDS)('%s water garden', { timeout: 120_000 }, id => {
       expect(run.turned[i], `wheel ${i} turns`).toBeGreaterThan(Math.PI)
       expect(wheel.z - wheel.radius, `wheel ${i} clears its bed`).toBeGreaterThan(wheel.base)
     })
-    layout.lifts.forEach((_, i) => expect(run.lifted[i], `noria ${i} lifts`).toBeGreaterThan(0.005))
+    layout.lifts.forEach((_, i) => expect(run.lifted[i], `lift ${i} lifts`).toBeGreaterThan(0.005))
     if (layout.siphons.length) expect(run.primes, 'the siphon primes').toBeGreaterThanOrEqual(1)
   })
 
