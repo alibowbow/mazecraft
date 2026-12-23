@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { PlantKind } from './designs'
+import { createTuftMaterial, tuftGeometry, tuftGroup, type TuftKind, type TuftPlacement } from './tufts'
 
 type V3 = THREE.Vector3
 const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
@@ -294,9 +295,13 @@ const batch = (): Batch => ({ matrices: [], colors: [], crowns: [] })
  * garden costs a handful of draw calls; leaves are lit as part of their
  * crown, with a soft back-light for sun shining through them.
  */
+/** Low planting grows as soft rounded clumps (see tufts.ts). */
+const TUFTS: Partial<Record<PlantKind, TuftKind>> = { grass: 'grass', fern: 'fern', rosemary: 'shrub', flowers: 'flowers' }
+
 export class GardenPlants {
   readonly group = new THREE.Group()
   private readonly batches = new Map<string, Batch>()
+  private readonly tufts = new Map<string, { kind: TuftKind; variant: number; list: TuftPlacement[] }>()
   private readonly wood = { positions: [] as number[], normals: [] as number[], colors: [] as number[], index: [] as number[] }
   private readonly disposables: { dispose(): void }[] = []
   private readonly frame = new THREE.Matrix4()
@@ -346,6 +351,15 @@ export class GardenPlants {
    * spread; without it everything stands level at z.
    */
   add(kind: PlantKind, x: number, y: number, z: number, scale: number, seed: number, ground: (x: number, y: number) => number = () => z): void {
+    const tuft = TUFTS[kind]
+    if (tuft) {
+      for (const placement of tuftGroup(tuft, x, y, ground, scale, seed)) {
+        const key = `${tuft}-${placement.variant}`, clumps = this.tufts.get(key)
+        if (clumps) clumps.list.push(placement)
+        else this.tufts.set(key, { kind: tuft, variant: placement.variant, list: [placement] })
+      }
+      return
+    }
     const root = vec(x, y, z), roll = dice(seed)
     if (kind === 'stones') this.stones(root, scale, roll, ground)
     else if (kind === 'pine') this.pine(root, scale, roll)
@@ -645,6 +659,19 @@ export class GardenPlants {
       this.disposables.push(geometry)
     }
     this.batches.clear()
+    if (this.tufts.size) {
+      const soft = createTuftMaterial()
+      this.disposables.push(soft)
+      for (const [key, { kind, variant, list }] of this.tufts) {
+        const geometry = tuftGeometry(kind, variant), mesh = new THREE.InstancedMesh(geometry, soft, list.length)
+        list.forEach(({ matrix, color }, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, color) })
+        mesh.name = `tuft-${key}`; mesh.castShadow = true; mesh.receiveShadow = true
+        mesh.computeBoundingSphere()
+        this.group.add(mesh)
+        this.disposables.push(geometry, mesh)
+      }
+      this.tufts.clear()
+    }
   }
 
   dispose(): void {

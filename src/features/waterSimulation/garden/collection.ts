@@ -157,14 +157,14 @@ const basin = (spec: Partial<VesselSpec> & Pick<VesselSpec, 'name' | 'floor' | '
 
 /** The pond a course ends in: a low rim, lotus, and the drain out of sight. */
 function lotusPond(outline: Ring, at: Vec2, wallHeight = 0.42): VesselSpec {
-  return basin({ name: 'receiving-basin', floor: 0.04, wallHeight, rimWidth: 0.3, outline, drain: { crest: 0.12, width: 2, at } })
+  return basin({ name: 'receiving-basin', floor: 0.04, wallHeight, rimWidth: 0.3, outline, drain: { crest: 0.11, width: 2, at } })
 }
 
 // ---------------------------------------------------------------------------
 // 1. Porcelain court
 
 function atelier(): GardenDesign {
-  const pitch = 1.2, cols = 6, rows = 6, origin: Vec2 = [-4.3, -1.6]
+  const pitch = 1.12, cols = 6, rows = 6, origin: Vec2 = [-4.0, -1.45]
   const entry: Cell = { i: 0, j: 5 }, exit = { i: 5, j: 0, side: 'south' as const }
   // A double spiral: the corridor winds in to the tree and back out between
   // its own turns, so the water passes every wall twice.
@@ -182,7 +182,7 @@ function atelier(): GardenDesign {
     spouts: [{ ...spout, width: 0.6, crest: crest(steps.length), length: 0.7, device: 'tipper' }],
   })
   // The canal runs along the foot of the court; the noria closes its end.
-  const canalY = origin[1] - 1.5, canalHalf = 0.86, radius = 1.6, hub = NORIA_CLEARANCE + radius
+  const canalY = origin[1] - 1.42, canalHalf = 0.8, radius = 1.6, hub = NORIA_CLEARANCE + radius
   const wheel: Vec2 = [-4.0, canalY], west = wheel[0] - radius - 0.55, east = spout.at[0] + 1.15
   const troughZ = hub + radius - NORIA_TROUGH_DROP, tower: Vec2 = [wheel[0], canalY - 3.05]
   const canal = basin({
@@ -209,11 +209,11 @@ function atelier(): GardenDesign {
   return {
     id: 'atelier',
     vessels: [court, canal, tank, lotusPond(pondRim, [pond[0] + 0.6, pond[1]])],
-    source: source(maze.center(entry), [-1.75, 0.35], floor + height + 0.32),
+    source: source(maze.center(entry), [-1.7, 0.35], floor + height + 0.32),
     plants: [
       { kind: 'pine', at: heart, scale: 0.9, z: floor + height - 0.03 },
-      { kind: 'lotus', at: [pond[0] + 0.35, pond[1] + 0.45], scale: 1, z: 0.2 },
-      { kind: 'lotus', at: [pond[0] + 0.7, pond[1] - 0.4], scale: 0.8, z: 0.2 },
+      { kind: 'lotus', at: [pond[0] + 0.35, pond[1] + 0.45], scale: 1, z: 0.18 },
+      { kind: 'lotus', at: [pond[0] + 0.7, pond[1] - 0.4], scale: 0.8, z: 0.18 },
       { kind: 'maple', at: [4.4, -2.4], scale: 1.25 },
       { kind: 'cypress', at: [-2.8, 7.0], scale: 1.2 }, { kind: 'cypress', at: [-1.5, 7.3], scale: 1.45 }, { kind: 'cypress', at: [-0.2, 7.0], scale: 1.2 },
       { kind: 'lantern', at: [1.9, -5.0], scale: 1 },
@@ -233,10 +233,10 @@ function cascade(): GardenDesign {
   // fins and leaves at the other, so the falls swing from side to side.
   interface Terrace { c: Vec2; r: Vec2; floor: number; waves: [number, number, number][]; /** Flow towards +x or −x. */ way: 1 | -1 }
   const terraces: Terrace[] = [
-    { c: [-0.4, 5.0], r: [2.7, 1.2], floor: 3.54, waves: [[2, 0.03, 0.4], [3, 0.05, 2.2]], way: -1 },
-    { c: [0.2, 2.95], r: [3.2, 1.2], floor: 2.92, waves: [[3, 0.045, 0.2], [2, 0.03, 2]], way: 1 },
-    { c: [-0.15, 0.85], r: [3.45, 1.2], floor: 2.3, waves: [[3, 0.05, 2.9], [2, 0.03, 1]], way: -1 },
-    { c: [0.2, -1.35], r: [3.2, 1.25], floor: 1.3, waves: [[3, 0.045, 0], [2, 0.03, 0.4]], way: 1 },
+    { c: [-0.35, 5.0], r: [2.55, 1.15], floor: 3.54, waves: [[2, 0.03, 0.4], [3, 0.05, 2.2]], way: -1 },
+    { c: [0.2, 2.95], r: [2.95, 1.17], floor: 2.92, waves: [[3, 0.045, 0.2], [2, 0.03, 2]], way: 1 },
+    { c: [-0.15, 0.85], r: [3.2, 1.17], floor: 2.3, waves: [[3, 0.05, 2.9], [2, 0.03, 1]], way: -1 },
+    { c: [0.2, -1.35], r: [2.95, 1.2], floor: 1.3, waves: [[3, 0.045, 0], [2, 0.03, 0.4]], way: 1 },
   ]
   const height = 0.46
   let above: Ring | null = null
@@ -268,23 +268,23 @@ function cascade(): GardenDesign {
   // The last terrace is a cistern: a bell siphon gathers the stream and
   // lets it go in one long breath into the pond.
   const bell: Vec2 = [1.0, -3.6], cisternFloor = 0.66, cisternTop = cisternFloor + 0.5
-  const cisternShape = blob(1.5, -3.55, 1.8, 1.12, [[2, 0.04, 0.5], [3, 0.04, 2.6]])
+  const cisternShape = blob(1.4, -3.55, 1.52, 1.04, [[2, 0.04, 0.5], [3, 0.04, 2.6]])
   const cistern = basin({
     name: 'siphon-cistern', floor: cisternFloor, wallHeight: 0.5, outline: nestled(cisternShape, above!),
     siphons: [{
-      at: bell, trigger: 0.24, stop: 0.08, diameter: 0.4,
+      at: bell, trigger: 0.19, stop: 0.06, diameter: 0.4,
       path: [[...bell, cisternFloor + 0.05], [...bell, cisternTop + 0.16], [bell[0] - 0.2, bell[1] - 1.75, cisternTop + 0.16], [bell[0] - 0.2, bell[1] - 1.75, 0.66]],
     }],
   })
-  const pond = nestled(blob(0.0, -5.5, 2.95, 1.25, [[2, 0.05, 2.6], [3, 0.05, 0.6]]), cisternShape)
+  const pond = nestled(blob(0.1, -5.4, 2.45, 1.14, [[2, 0.05, 2.6], [3, 0.05, 0.6]]), cisternShape)
   const landing: Vec2 = [terraces[0].c[0] + 1.3, terraces[0].c[1] + 0.1]
   return turned({
-    id: 'cascade', vessels: [...vessels, cistern, lotusPond(pond, [-1.8, -5.65])],
+    id: 'cascade', vessels: [...vessels, cistern, lotusPond(pond, [-1.65, -5.6])],
     source: source(landing, [0.5, 1.9], 3.54 + height + 0.3, 0.42),
     plants: [
       { kind: 'pine', at: [-4.0, 5.4], scale: 1.5 }, { kind: 'maple', at: [4.9, 2.4], scale: 1.35 },
       { kind: 'pine', at: [4.9, -1.1], scale: 1.0 }, { kind: 'maple', at: [-5.0, 0.4], scale: 1.1 },
-      { kind: 'lotus', at: [-1.7, -5.4], scale: 1.1, z: 0.2 }, { kind: 'lotus', at: [-0.4, -6.2], scale: 0.85, z: 0.2 },
+      { kind: 'lotus', at: [-1.7, -5.4], scale: 1.1, z: 0.18 }, { kind: 'lotus', at: [-0.4, -6.2], scale: 0.85, z: 0.18 },
       { kind: 'lantern', at: [4.2, -4.9], scale: 1 }, { kind: 'stones', at: [4.4, -3.0], scale: 1.0 },
       { kind: 'fern', at: [-2.0, -3.6], scale: 1.2 }, { kind: 'fern', at: [4.4, 0.8], scale: 1.0 }, { kind: 'grass', at: [-3.4, -4.0], scale: 1 },
       { kind: 'grass', at: [3.6, -6.5], scale: 1 }, { kind: 'stones', at: [-4.3, -2.4], scale: 1.1 }, { kind: 'flowers', at: [3.7, -5.6], scale: 0.9 },
@@ -349,7 +349,7 @@ function split(): GardenDesign {
       { kind: 'maple', at: [0, -3.45], scale: 1.0, z: poolFloor + 0.42 },
       { kind: 'cypress', at: [-3.05, 1.05], scale: 1.25 }, { kind: 'cypress', at: [3.05, 1.05], scale: 1.25 },
       { kind: 'cypress', at: [-3.9, 4.6], scale: 1.5 }, { kind: 'cypress', at: [3.9, 4.6], scale: 1.5 },
-      { kind: 'lotus', at: [-0.95, front[1] - 1.35], scale: 0.9, z: 0.2 }, { kind: 'lotus', at: [0.95, front[1] - 1.35], scale: 0.9, z: 0.2 },
+      { kind: 'lotus', at: [-0.95, front[1] - 1.35], scale: 0.9, z: 0.18 }, { kind: 'lotus', at: [0.95, front[1] - 1.35], scale: 0.9, z: 0.18 },
       { kind: 'lantern', at: [-2.7, -6.9], scale: 1 }, { kind: 'lantern', at: [2.7, -6.9], scale: 1 },
       { kind: 'flowers', at: [-1.1, 0.4], scale: 1 }, { kind: 'flowers', at: [1.1, 0.4], scale: 1 },
       { kind: 'grass', at: [-5.6, -3.4], scale: 1 }, { kind: 'grass', at: [5.6, -3.4], scale: 1 },
@@ -411,7 +411,7 @@ function serpentine(): GardenDesign {
     source: source([-2.75, 5.62], [-1.5, 0.9], floors[0] + height + 0.32),
     plants: [
       { kind: 'olive', at: [4.9, 5.6], scale: 1.6 }, { kind: 'maple', at: [-0.9, 2.25], scale: 0.85 }, { kind: 'pine', at: [5.4, 1.6], scale: 1.1 },
-      { kind: 'lotus', at: [3.5, -4.1], scale: 1, z: 0.2 }, { kind: 'lotus', at: [2.4, -5.1], scale: 0.8, z: 0.2 },
+      { kind: 'lotus', at: [3.5, -4.1], scale: 1, z: 0.18 }, { kind: 'lotus', at: [2.4, -5.1], scale: 0.8, z: 0.18 },
       { kind: 'lantern', at: [-0.6, -3.4], scale: 1 }, { kind: 'grass', at: [-1.6, -3.7], scale: 1 }, { kind: 'grass', at: [5.2, -2.4], scale: 1.1 },
       { kind: 'flowers', at: [-2.6, -4.2], scale: 1 }, { kind: 'flowers', at: [1.2, 4.4], scale: 0.9 }, { kind: 'stones', at: [-0.2, -5.2], scale: 1 },
       { kind: 'rosemary', at: [-6.2, 2.6], scale: 1.1 }, { kind: 'fern', at: [5.0, 3.4], scale: 1 },
@@ -428,14 +428,14 @@ function waterGarden(): GardenDesign {
   const third = (k: number) => front + Math.PI + k * TAU / 3
   // Tier 1: the fountain bowl. Its spring rises in the middle and leaves by
   // three lips; three short fins send it round before it can.
-  const crownFloor = 2.28, crown = 1.16
+  const crownFloor = 2.34, crown = 1.16
   const bowl = basin({
     name: 'fountain-bowl', floor: crownFloor, wallHeight: 0.42, rimWidth: 0.28, outline: circle(...o, crown, 120), islands: [circle(...o, 0.4, 60)],
     spouts: [0, 1, 2].map(k => ({ at: polar(o, crown, third(k)), direction: polar([0, 0], 1, third(k)), width: 0.42, crest: 0.07, length: 0.2 })),
   })
   // Tier 2: a ring in two lanes. Each stream lands in the inner lane, runs
   // to a gate half-way to the next one and doubles back along the outer.
-  const ringFloor = 1.6, inner = 1.34, lane = 1.97, ringRim = 2.64
+  const ringFloor = 1.66, inner = 1.34, lane = 1.97, ringRim = 2.64
   const ring = basin({
     name: 'ring-gallery', floor: ringFloor, wallHeight: 0.46, outline: circle(...o, ringRim, 200), islands: [circle(...o, inner, 120)],
     walls: [
@@ -448,32 +448,37 @@ function waterGarden(): GardenDesign {
   })
   // Tier 3: the moat. The tubes knock in turn into the inner lane; the
   // water leaves it at the back and comes round both sides to the front.
-  const moatFloor = 0.64, island = 2.81, moatLane = 4.3, petals = 12, petalFoot = 5.02
+  const moatFloor = 0.64, island = 2.81, moatLane = 4.2, petals = 12, petalFoot = 4.8
   const moatRim: Ring = Array.from({ length: 480 }, (_, i) => {
     const a = i / 480 * TAU, lobe = Math.abs(Math.sin((a - front) * petals / 2 + Math.PI / 2))
     return polar(o, petalFoot + 0.33 * Math.pow(lobe, 0.75), a)
   })
   const gates = [front + Math.PI - 0.62, front + Math.PI + 0.62]
+  // Half-way round each side the petals step down once more.
+  const steps = [front - 1.18, front + 1.18].map((a): SillSpec => {
+    const inner = polar(o, moatLane, a)
+    return { points: [inner, rimPoint(moatRim, inner, polar([0, 0], 1, a))], crest: 0.06 }
+  })
   const moat = basin({
     name: 'petal-moat', floor: moatFloor, wallHeight: 0.46, outline: moatRim, islands: [circle(...o, island, 200)],
     walls: [
       { points: arc(...o, moatLane, gates[1] + 0.065, gates[0] + TAU - 0.065) },
       { points: arc(...o, moatLane, gates[0] + 0.065, gates[1] - 0.065) },
     ],
-    sills: gates.map(g => ({ points: arc(...o, moatLane, g - 0.075, g + 0.075), crest: 0.15, wheel: true })),
-    floors: [{ seed: polar(o, 4.7, front), offset: -0.13 }],
+    sills: [...gates.map(g => ({ points: arc(...o, moatLane, g - 0.075, g + 0.075), crest: 0.15, wheel: true })), ...steps],
+    floors: [{ seed: polar(o, 4.6, front + Math.PI), offset: -0.06 }, { seed: polar(o, 4.6, front), offset: -0.13 }],
     spouts: [{ at: polar(o, petalFoot + 0.33, front), direction: [0, -1], width: 1.1, crest: 0.02, length: 0.42 }],
   })
   const pondY = -petalFoot - 0.33 - 1.55
   const column: Vec2 = o, landing = polar(o, 0.82, front)
   return turned({
     id: 'garden',
-    vessels: [bowl, ring, moat, lotusPond(blob(0, pondY, 1.9, 1.05, [[2, 0.03, 0]]), [0, pondY - 0.2], 0.38)],
+    vessels: [bowl, ring, moat, lotusPond(blob(0, pondY, 1.8, 1.0, [[2, 0.03, 0]]), [0, pondY - 0.2], 0.38)],
     source: { tower: column, lip: polar(o, 0.82 - SOURCE_THROW, front), lipZ: crownFloor + 0.42 + 0.32, width: 0.34, round: true },
     plants: [
-      { kind: 'lotus', at: polar(o, 4.75, front + 0.7), scale: 0.8, z: moatFloor + 0.14 }, { kind: 'lotus', at: polar(o, 4.75, front - 0.7), scale: 0.8, z: moatFloor + 0.14 },
-      { kind: 'lotus', at: polar(o, 4.75, front + 1.7), scale: 0.9, z: moatFloor + 0.14 }, { kind: 'lotus', at: polar(o, 4.75, front - 1.7), scale: 0.9, z: moatFloor + 0.14 },
-      { kind: 'lotus', at: [-0.9, pondY], scale: 0.9, z: 0.2 }, { kind: 'lotus', at: [0.95, pondY - 0.15], scale: 0.8, z: 0.2 },
+      { kind: 'lotus', at: polar(o, 4.62, front + 0.7), scale: 0.8, z: moatFloor + 0.14 }, { kind: 'lotus', at: polar(o, 4.62, front - 0.7), scale: 0.8, z: moatFloor + 0.14 },
+      { kind: 'lotus', at: polar(o, 4.62, front + 1.7), scale: 0.9, z: moatFloor + 0.14 }, { kind: 'lotus', at: polar(o, 4.62, front - 1.7), scale: 0.9, z: moatFloor + 0.14 },
+      { kind: 'lotus', at: [-0.9, pondY], scale: 0.9, z: 0.18 }, { kind: 'lotus', at: [0.95, pondY - 0.15], scale: 0.8, z: 0.18 },
       { kind: 'maple', at: polar(o, 6.7, front + 2.45), scale: 1.3 }, { kind: 'pine', at: polar(o, 6.8, front - 2.3), scale: 1.3 },
       { kind: 'cypress', at: polar(o, 6.6, front + 3.45), scale: 1.2 }, { kind: 'cypress', at: polar(o, 6.6, front + 2.85), scale: 1.0 },
       { kind: 'lantern', at: [-2.7, pondY + 0.3], scale: 1 }, { kind: 'lantern', at: [2.7, pondY + 0.3], scale: 1 },

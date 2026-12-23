@@ -199,14 +199,15 @@ const GROUPS: Record<TuftKind, readonly (readonly [number, number, number])[]> =
 }
 
 /** A small natural group instead of a lone star: one leader with lesser companions. */
-export function tuftGroup(kind: TuftKind, x: number, y: number, z: number, scale: number, seed: number): TuftPlacement[] {
+export function tuftGroup(kind: TuftKind, x: number, y: number, ground: (x: number, y: number) => number, scale: number, seed: number): TuftPlacement[] {
   const next = random(seed + 101), turn = next() * Math.PI * 2
   return GROUPS[kind].map(([distance, angle, size], i) => {
     const heading = turn + angle + (next() - 0.5) * 0.5, s = scale * size * (0.92 + next() * 0.16)
+    const px = x + Math.cos(heading) * distance * scale, py = y + Math.sin(heading) * distance * scale
     const lean = new THREE.Quaternion().setFromEuler(new THREE.Euler((next() - 0.5) * 0.14, (next() - 0.5) * 0.14, next() * Math.PI * 2))
     return {
       variant: Math.floor(next() * TUFT_VARIANTS),
-      matrix: new THREE.Matrix4().compose(new THREE.Vector3(x + Math.cos(heading) * distance * scale, y + Math.sin(heading) * distance * scale, z - 0.01 * i), lean,
+      matrix: new THREE.Matrix4().compose(new THREE.Vector3(px, py, ground(px, py) - 0.01), lean,
         new THREE.Vector3(s, s, s * (0.92 + next() * 0.2))),
       color: new THREE.Color().setHSL(0.2 + next() * 0.05, 0.1, 0.9 + next() * 0.08),
     }
