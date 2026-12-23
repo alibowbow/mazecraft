@@ -7,7 +7,7 @@ import { buildGardenSolids } from './geometry'
 import { PhysicsWorld, SOURCE_FLOW, TICK, NORIA_POTS } from './physics/world'
 import { DRY } from './physics/shallowWater'
 import { ScrewLift } from './physics/machines'
-import { NO_WATER, surfacePlan, type SurfaceGrid } from './physics/surface'
+import { NO_WATER, SURFACE_REACH, surfacePlan, type SurfaceGrid, type SurfacePlan } from './physics/surface'
 
 /** Rectangular weir coefficient, Q = C·w·h^1.5 (SI), for reference and rendering. */
 export const WEIR_COEFFICIENT = 1.705
@@ -50,7 +50,8 @@ export interface GardenState {
   /**
    * The simulated water as a plan texture over the garden field: RGBA per
    * texel = surface height (absolute), depth, and velocity (x, y). Texels
-   * without water carry their neighbours' surface so it runs on under walls.
+   * without water (depth 0) carry their neighbours' surface and velocity, so
+   * both run on under walls and over dry edges.
    */
   readonly surface: Float32Array
   /** The beds the water runs over, absolute height per texel (static). */
@@ -100,10 +101,10 @@ export class GardenSimulation {
   private readonly totalArea: number
   private readonly surface: Float32Array
   private readonly bed: Float32Array
-  private readonly surfaceGrid: SurfaceGrid
-  /** Per texel: owning domain (or -1) and its cell. */
-  private readonly texelDomain: Int16Array
-  private readonly texelCell: Int32Array
+  private readonly plan: SurfacePlan
+  /** Per texel: passes from the water it carries (0: wet, 255: none), and the ones still without. */
+  private readonly reached: Uint8Array
+  private readonly dry: Int32Array
   private accumulator = 0
   /** Rigid bodies riding the water (Rapier), once enabled. */
   private floaterWorld: FloaterWorld | null = null
@@ -138,39 +139,47 @@ export class GardenSimulation {
     this.connections = new Uint8Array(cells).fill(255)
     this.totalArea = layout.pools.reduce((sum, pool) => sum + pool.area, 0)
     // Plan texture aligned with the physics grids (they share the field's origin).
-    const plan = surfacePlan(layout, this.world)
-    this.surfaceGrid = plan.grid
-    this.surface = new Float32Array(plan.grid.width * plan.grid.height * 4)
+    const plan = this.plan = surfacePlan(layout, this.world)
+    const texels = plan.grid.width * plan.grid.height
+    this.surface = new Float32Array(texels * 4)
+    for (let t = 0; t < texels; t++) this.surface[t * 4] = NO_WATER
+    this.reached = new Uint8Array(texels).fill(255)
+    this.dry = new Int32Array(plan.shore.length)
     this.bed = plan.bed
-    this.texelDomain = plan.texelDomain
-    this.texelCell = plan.texelCell
     this.fillSurface()
   }
 
   /** Write the simulated water into the plan texture. */
   private fillSurface(): void {
-    const { surface, texelDomain, texelCell, world } = this
-    const { width, height } = this.surfaceGrid
-    const count = width * height
-    for (let t = 0; t < count; t++) {
-      const d = texelDomain[t], o = t * 4
-      if (d < 0) { surface[o] = NO_WATER; surface[o + 1] = 0; surface[o + 2] = 0; surface[o + 3] = 0; continue }
-      const grid = world.domains[d].grid, c = texelCell[t], h = grid.h[c]
+    const { surface, plan, reached, world } = this
+    const { open, shore, texelDomain, texelCell } = plan, { width } = plan.grid
+    for (let k = 0; k < open.length; k++) {
+      const t = open[k], o = t * 4, { grid } = world.domains[texelDomain[t]], c = texelCell[t], h = grid.h[c]
       if (h > DRY * 10) {
-        const [u, v] = grid.velocity(c)
-        surface[o] = grid.bed[c] + h; surface[o + 1] = h; surface[o + 2] = u; surface[o + 3] = v
-      } else { surface[o] = NO_WATER; surface[o + 1] = 0; surface[o + 2] = 0; surface[o + 3] = 0 }
+        surface[o] = grid.bed[c] + h; surface[o + 1] = h; surface[o + 2] = grid.velocityX(c); surface[o + 3] = grid.velocityY(c)
+        reached[t] = 0
+      } else { surface[o] = NO_WATER; surface[o + 1] = 0; reached[t] = 255 }
     }
-    // Carry the surface a few texels on under walls and over dry edges, so
-    // the water mesh meets its banks without dipping.
-    for (let pass = 0; pass < 3; pass++) {
-      for (let j = 1; j < height - 1; j++) for (let i = 1; i < width - 1; i++) {
-        const t = j * width + i, o = t * 4
-        if (surface[o + 1] > 0 || surface[o] > NO_WATER + 1) continue
-        let best = NO_WATER
-        for (const n of [t - 1, t + 1, t - width, t + width]) if (surface[n * 4] > best) best = surface[n * 4]
-        if (best > NO_WATER + 1) surface[o] = best - 1e-4
+    // Carry the surface and its current on under walls and over dry edges,
+    // one texel a pass, so the water mesh meets its banks without dipping.
+    let left = 0
+    for (let k = 0; k < shore.length; k++) if (texelDomain[shore[k]] < 0 || reached[shore[k]] > 0) this.dry[left++] = shore[k]
+    for (let k = 0; k < left; k++) { const t = this.dry[k], o = t * 4; reached[t] = 255; surface[o] = NO_WATER; surface[o + 2] = 0; surface[o + 3] = 0 }
+    for (let pass = 1; pass <= Math.round(SURFACE_REACH / plan.grid.cell); pass++) {
+      let still = 0
+      for (let k = 0; k < left; k++) {
+        const t = this.dry[k]
+        let from = -1, best = NO_WATER
+        if (reached[t - 1] < pass && surface[(t - 1) * 4] > best) { from = t - 1; best = surface[from * 4] }
+        if (reached[t + 1] < pass && surface[(t + 1) * 4] > best) { from = t + 1; best = surface[from * 4] }
+        if (reached[t - width] < pass && surface[(t - width) * 4] > best) { from = t - width; best = surface[from * 4] }
+        if (reached[t + width] < pass && surface[(t + width) * 4] > best) { from = t + width; best = surface[from * 4] }
+        if (from < 0) { this.dry[still++] = t; continue }
+        const o = t * 4
+        reached[t] = pass
+        surface[o] = best - 1e-4; surface[o + 2] = surface[from * 4 + 2]; surface[o + 3] = surface[from * 4 + 3]
       }
+      left = still
     }
   }
 
@@ -291,7 +300,7 @@ export class GardenSimulation {
     stored = world.stored()
     this.fillSurface()
     let maxVelocity = 0
-    for (const domain of world.domains) for (const u of domain.grid.u) maxVelocity = Math.max(maxVelocity, Math.abs(u))
+    for (const domain of world.domains) maxVelocity = Math.max(maxVelocity, domain.grid.speed)
     const saturated = world.poolLevel(layout.source.pool) >= layout.pools[layout.source.pool].brim - 0.05
     return {
       rows: this.grid.rows, cols: this.grid.cols, depth: this.depth, velocity: this.velocity, connections: this.connections,
@@ -301,7 +310,7 @@ export class GardenSimulation {
         tipperAngles: this.tipperAngles, tipperLoads: this.tipperLoads, tipperPours: this.tipperPours,
         channelFlow: this.channelFlow, liftLoads: this.liftLoads, siphonPrimed: this.siphonPrimed,
         wheelAngles: this.wheelAngles, noriaAngles: this.noriaAngles, noriaPots: this.noriaPots,
-        surface: this.surface, bed: this.bed, surfaceGrid: this.surfaceGrid,
+        surface: this.surface, bed: this.bed, surfaceGrid: this.plan.grid,
         floaters: this.floaterWorld ? this.floaterWorld.snapshot() : NO_FLOATERS,
       },
       diagnostics: {
