@@ -12,9 +12,10 @@ import { sceneColorFor } from './post'
 import { CinematicDirector } from './cinematic'
 import { GardenFloaters } from './floaters3d'
 import type { Listener } from './sound'
-import { createCeramicMaterial, createGardenUniforms, createGroundMaterial, createWallDepthMaterial, createWaterMaterial, type GardenUniforms } from './materials'
+import { createCeramicMaterial, createGardenUniforms, createWallDepthMaterial, createWaterMaterial, type GardenUniforms } from './materials'
 import { GardenFalls } from './falls'
-import { GardenPlants } from './plants'
+import { GardenPlants, PLANT_HEIGHT } from './plants'
+import { flowerSpots, GardenLandscape, gardenTerrain, type Terrain } from './landscape'
 import { GardenDevices } from './devices'
 import { GardenChannels } from './channels'
 import { createGardenSky } from './environment'
@@ -41,8 +42,8 @@ const LIGHTING = {
 
 /**
  * An authored water garden: glazed ceramic labyrinth basins, pools at their
- * simulated levels, falls and spray driven by the simulated discharge, sand
- * ground with dappled shade, planting, and a daylight sky for reflections.
+ * simulated levels, falls and spray driven by the simulated discharge, set
+ * into a planted island on a studio floor, under a daylight sky.
  */
 export class GardenPresentation3D {
   readonly scene = new THREE.Scene()
@@ -64,7 +65,8 @@ export class GardenPresentation3D {
   private readonly bedMaterial: THREE.MeshPhysicalMaterial
   private readonly trimMaterial: THREE.MeshPhysicalMaterial
   private readonly waterMaterial: THREE.MeshPhysicalMaterial
-  private readonly groundMaterial: THREE.MeshStandardMaterial
+  private readonly terrain: Terrain
+  private readonly landscape: GardenLandscape
   private readonly groundBackground: THREE.IUniform<THREE.Color>
   private readonly soilMaterial = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 })
   private readonly geometries: THREE.BufferGeometry[] = []
@@ -80,6 +82,8 @@ export class GardenPresentation3D {
   private readonly shadows = new StudioShadows()
   private readonly center: THREE.Vector3
   private readonly extent: THREE.Vector3
+  /** The overview frames the whole island: its middle and size in the default view's plane. */
+  private readonly overview: { center: THREE.Vector3; width: number; height: number }
   private environment: THREE.WebGLRenderTarget | null = null
   private look: WaterLook = { ...DEFAULT_WATER_LOOK }
   private lightKey = ''
@@ -140,14 +144,14 @@ export class GardenPresentation3D {
     this.bedMaterial = createCeramicMaterial(this.uniforms, 'bed')
     this.trimMaterial = createCeramicMaterial(this.uniforms, 'trim')
     this.waterMaterial = createWaterMaterial(this.uniforms)
-    const radius = Math.max(this.extent.x, this.extent.y) * 0.5
-    const ground = createGroundMaterial(this.uniforms, new THREE.Vector2(this.center.x, this.center.y), radius + 1.5)
-    this.groundMaterial = ground.material
-    this.groundBackground = ground.background
+    this.terrain = gardenTerrain(layout)
+    this.landscape = new GardenLandscape(layout, this.terrain)
+    this.groundBackground = this.landscape.background
+    this.overview = this.measureOverview()
     const wallDepth = createWallDepthMaterial(this.uniforms)
-    this.materials.push(this.wallMaterial, this.bedMaterial, this.trimMaterial, this.waterMaterial, this.groundMaterial, this.soilMaterial, wallDepth)
+    this.materials.push(this.wallMaterial, this.bedMaterial, this.trimMaterial, this.waterMaterial, this.soilMaterial, wallDepth)
 
-    const solids = buildGardenSolids(layout)
+    const solids = buildGardenSolids(layout, this.terrain.height)
     const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, name: string, cast = true) => {
       const result = new THREE.Mesh(geometry, material)
       result.name = name; result.castShadow = cast; result.receiveShadow = true
@@ -187,20 +191,16 @@ export class GardenPresentation3D {
     this.materials.push(brass, opening)
     mesh(solids.brass, brass, 'garden-brass-pipe-and-drains')
     mesh(solids.openings, opening, 'garden-pipe-bore-and-drain-holes', false)
+    const bowl = new THREE.MeshPhysicalMaterial({ color: 0x9fdfe2, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.72, envMapIntensity: 1.4, ior: 1.333 })
+    this.materials.push(bowl)
+    mesh(solids.bowl, bowl, 'garden-source-bowl-water', false)
     // The water sheet shares the bed's height field and rides above it.
-    solids.water.dispose()
     const water = mesh(buildBedSurface(surface), this.waterMaterial, 'garden-pool-water', false)
     water.receiveShadow = false
     water.frustumCulled = false
     water.renderOrder = 2
 
-    const groundGeometry = new THREE.PlaneGeometry(radius * 8 + 20, radius * 8 + 20)
-    const groundMesh = new THREE.Mesh(groundGeometry, this.groundMaterial)
-    groundMesh.name = 'garden-sand-ground'
-    groundMesh.position.set(this.center.x, this.center.y, 0)
-    groundMesh.receiveShadow = true
-    this.geometries.push(groundGeometry)
-    this.scene.add(groundMesh)
+    this.scene.add(this.landscape.group)
 
     this.devices = new GardenDevices(layout, this.trimMaterial, brass)
     this.content.add(this.devices.group)
@@ -209,23 +209,13 @@ export class GardenPresentation3D {
     this.falls = new GardenFalls(layout, this.uniforms)
     this.content.add(this.falls.group)
     this.plants = new GardenPlants()
-    const field = this.uniforms.uGardenField.value.image as { data: Uint8Array; width: number; height: number }
-    const clearance = (x: number, y: number) => {
-      const [x0, y0, w, h] = this.uniforms.uGardenBounds.value.toArray()
-      const cx = Math.floor((x - x0) / w * field.width), cy = Math.floor((y - y0) / h * field.height)
-      if (cx < 0 || cy < 0 || cx >= field.width || cy >= field.height) return 2
-      const b = field.data[(cy * field.width + cx) * 4 + 2] / 255
-      return b >= 0.5 ? (b - 0.5) * 4 : 0
-    }
     layout.design.plants.forEach((plant, i) => {
-      // Keep planting clear of every basin, spout and receiving trough.
-      let [x, y] = plant.at
-      const dx = x - this.center.x, dy = y - this.center.y, length = Math.hypot(dx, dy) || 1
-      for (let step = 0; step < 40 && clearance(x, y) < 0.35 + (plant.kind === 'stones' ? 0.1 : 0.25) * plant.scale; step++) {
-        x += dx / length * 0.15; y += dy / length * 0.15
-      }
-      this.plants.add(plant.kind, x, y, plant.z ?? 0, plant.scale, 17 + i * 31)
+      // Planting keeps clear of every basin and channel and stands on the
+      // terrain; an authored height (on an island, on the water) is exact.
+      const [x, y] = plant.z === undefined ? this.terrain.settle(plant.at, 0.12 + 0.24 * plant.scale) : plant.at
+      this.plants.add(plant.kind, x, y, plant.z ?? this.terrain.height(x, y), plant.scale, 17 + i * 31, plant.z === undefined ? this.terrain.height : undefined)
     })
+    flowerSpots(layout, this.terrain).forEach(({ at: [x, y], scale }, i) => this.plants.add('flowers', x, y, this.terrain.height(x, y), scale, 7001 + i * 13, this.terrain.height))
     for (const vessel of layout.vessels) vessel.spec.planters.forEach((at, i) => this.plants.add('rosemary', at[0], at[1], vessel.top - 0.04, 0.55, 5 + i * 13))
     this.plants.build()
     this.content.add(this.plants.group)
@@ -294,7 +284,6 @@ export class GardenPresentation3D {
     this.sky.color.set(light.sky); this.sky.groundColor.set(mood.ground)
     this.uniforms.uSunDirection.value.copy(direction)
     this.exposure = mood.exposure
-    this.groundMaterial.color.set(mood.ground)
     this.applyBackdrop()
     this.scene.environmentIntensity = mood.sky
     const key = this.look.light
@@ -339,11 +328,11 @@ export class GardenPresentation3D {
     const camera = this.sun.shadow.camera
     const box = new THREE.Box3()
     const point = new THREE.Vector3()
-    const { bounds } = this.layout
-    for (const x of [bounds.minX - 2.6, bounds.maxX + 2.6]) for (const y of [bounds.minY - 2.6, bounds.maxY + 2.6]) for (const z of [0, this.layout.height + 1.6]) {
+    const { bounds, thickness } = this.terrain
+    for (const x of [bounds.minX - 0.4, bounds.maxX + 0.4]) for (const y of [bounds.minY - 0.4, bounds.maxY + 0.4]) for (const z of [-thickness, this.layout.height + 1.6]) {
       box.expandByPoint(point.set(x, y, z).applyMatrix4(camera.matrixWorldInverse))
     }
-    Object.assign(camera, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: Math.max(0.1, -box.max.z - 1), far: -box.min.z + 1 })
+    Object.assign(camera, { left: box.min.x, right: box.max.x, bottom: box.min.y, top: box.max.y, near: Math.max(0.1, -box.max.z - 1), far: -box.min.z + 6 })
     camera.updateProjectionMatrix()
   }
 
@@ -540,6 +529,26 @@ export class GardenPresentation3D {
     this.frame(width, height, zoom, panX, panY, orientation)
   }
 
+  /** Extent of the island and all that stands on it in the plane of the default view. */
+  private measureOverview(): { center: THREE.Vector3; width: number; height: number } {
+    const orientation = new SurfaceTrackball().orientation
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(orientation), up = new THREE.Vector3(0, 1, 0).applyQuaternion(orientation), out = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation)
+    const { layout, terrain } = this, points: THREE.Vector3[] = []
+    for (const [x, y] of terrain.island) points.push(new THREE.Vector3(x, y, 0), new THREE.Vector3(x, y, -terrain.thickness))
+    for (const vessel of layout.vessels) for (const region of vessel.footprint) for (const [x, y] of region.outer) points.push(new THREE.Vector3(x, y, vessel.top))
+    const { source } = layout
+    points.push(new THREE.Vector3(source.tower[0], source.tower[1], source.lipZ + 0.5))
+    for (const lift of layout.lifts) if (lift.kind !== 'screw') points.push(new THREE.Vector3(lift.center[0], lift.center[1], lift.hub + lift.radius))
+    for (const { kind, at: [x, y], scale, z } of layout.design.plants) points.push(new THREE.Vector3(x, y, (z ?? terrain.height(x, y)) + PLANT_HEIGHT[kind] * scale))
+    const box = new THREE.Box2()
+    for (const point of points) box.expandByPoint(new THREE.Vector2(point.dot(right), point.dot(up)))
+    const middle = box.getCenter(new THREE.Vector2()), size = box.getSize(new THREE.Vector2())
+    // The centre lies on the ground, so orbiting turns the island about itself.
+    const center = right.multiplyScalar(middle.x).addScaledVector(up, middle.y)
+    if (Math.abs(out.z) > 0.2) center.addScaledVector(out, (0.4 - center.z) / out.z)
+    return { center, width: size.x, height: size.y }
+  }
+
   updateView(width: number, height: number, zoom: number, panX: number, panY: number, orientation: THREE.Quaternion): void {
     this.view = { width, height, zoom, panX, panY, orientation: orientation.clone() }
     this.frame(width, height, zoom, panX, panY, orientation)
@@ -548,24 +557,21 @@ export class GardenPresentation3D {
   private frame(width: number, height: number, zoom: number, panX: number, panY: number, orientation: THREE.Quaternion): void {
     if (this.disposed) return
     const aspect = Math.max(1, width) / Math.max(1, height)
-    // Frame the whole garden as seen from the default angle; the framing
-    // stays fixed while the user orbits so rotation never rescales it.
-    const basis = new THREE.Matrix4().makeRotationFromQuaternion(new SurfaceTrackball().orientation.invert()).elements
-    const w = this.extent.x + 0.6, d = this.extent.y + 0.6, h = this.extent.z
-    const frontWidth = Math.abs(basis[0]) * w + Math.abs(basis[4]) * d + Math.abs(basis[8]) * h
-    const frontHeight = Math.abs(basis[1]) * w + Math.abs(basis[5]) * d + Math.abs(basis[9]) * h
-    const overview = Math.max(frontHeight * 0.9, frontWidth * 0.94 / aspect)
+    // Frame the whole island as seen from the default angle, with a little
+    // air around it; the framing stays fixed while the user orbits so
+    // rotation never rescales it.
+    const overview = Math.max(this.overview.height * 1.07, this.overview.width * 1.05 / aspect)
     // Following: close in around the travelling water, then ease back out.
     const close = THREE.MathUtils.clamp(this.focusHeight, 0, 1)
     const near = Math.min(overview, Math.max(overview * 0.55, 6.5, 5.2 / aspect))
     const viewHeight = THREE.MathUtils.lerp(overview, near, close) / Math.max(0.1, zoom)
     this.viewSize.set(viewHeight * aspect, viewHeight)
     const offset = new THREE.Vector3(panX, panY, 0).applyQuaternion(orientation)
-    this.target.copy(this.center).lerp(this.focus, close).add(offset)
+    this.target.copy(this.overview.center).lerp(this.focus, close).add(offset)
     this.viewDirection.set(0, 0, 1).applyQuaternion(orientation)
     this.orthographic.left = -this.viewSize.x / 2; this.orthographic.right = this.viewSize.x / 2
     this.orthographic.top = viewHeight / 2; this.orthographic.bottom = -viewHeight / 2
-    const distance = Math.hypot(this.extent.x, this.extent.y, this.extent.z) + 30
+    const distance = Math.hypot(this.overview.width, this.overview.height) + 30
     this.orthographic.near = 0.1; this.orthographic.far = distance * 2.2
     this.orthographic.position.copy(this.target).addScaledVector(this.viewDirection, distance)
     this.orthographic.quaternion.copy(orientation)
@@ -576,7 +582,7 @@ export class GardenPresentation3D {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.falls.dispose(); this.plants.dispose(); this.floaters.dispose(); this.devices.dispose(); this.channels.dispose()
+    this.landscape.dispose(); this.falls.dispose(); this.plants.dispose(); this.floaters.dispose(); this.devices.dispose(); this.channels.dispose()
     for (const geometry of this.geometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
     for (const uniform of [this.uniforms.uGardenField, this.uniforms.uGardenEntry, this.uniforms.uRipplesA, this.uniforms.uRipplesB, this.uniforms.uOwner]) uniform.value.dispose()
