@@ -20,15 +20,27 @@ export interface SurfacePlan {
   texelCell: Int32Array
   /** Vessel whose water is drawn at each texel (-1: none). */
   texelVessel: Int16Array
-  /** Bed height per texel (absolute), carried a few texels under the walls. */
+  /** Bed height per texel (absolute), carried a little way under the walls. */
   bed: Float32Array
+  /** Texels that can hold water, in plan order. */
+  open: Int32Array
+  /**
+   * Texels the water's surface is carried on to, from their neighbours:
+   * those within `SURFACE_REACH` of an open one, and the open ones
+   * themselves when they are dry.
+   */
+  shore: Int32Array
 }
+
+/** How far beds and the water's surface run on under the walls (m). */
+export const BED_REACH = 0.6
+export const SURFACE_REACH = 0.4
 
 const plans = new WeakMap<GardenLayout, SurfacePlan>()
 
 export function surfacePlan(layout: GardenLayout, world?: PhysicsWorld): SurfacePlan {
   const cached = plans.get(layout)
-  if (cached) return cached
+  if (cached && (!world || world.dx === cached.grid.cell)) return cached
   const source = world ?? new PhysicsWorld(layout)
   const field = gardenField(layout)
   const dx = source.dx, [fx0, fy0, fw, fh] = field.bounds
@@ -62,7 +74,7 @@ export function surfacePlan(layout: GardenLayout, world?: PhysicsWorld): Surface
     }
   })
   // Carry the beds on under the walls so filtering never mixes in a hole.
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < Math.round(BED_REACH / dx); pass++) {
     const previous = bed.slice()
     for (let j = 1; j < grid.height - 1; j++) for (let i = 1; i < grid.width - 1; i++) {
       const t = j * grid.width + i
@@ -72,7 +84,21 @@ export function surfacePlan(layout: GardenLayout, world?: PhysicsWorld): Surface
       if (n) bed[t] = sum / n
     }
   }
-  const plan = { grid, texelDomain, texelCell, texelVessel, bed }
+  const open: number[] = [], shore: number[] = []
+  const near = Uint8Array.from(texelDomain, d => d >= 0 ? 1 : 0)
+  for (let t = 0; t < texels; t++) if (near[t]) open.push(t)
+  let edge = open.slice()
+  for (let pass = 0; pass < Math.round(SURFACE_REACH / dx); pass++) {
+    const next: number[] = []
+    for (const t of edge) for (const n of [t - 1, t + 1, t - grid.width, t + grid.width]) {
+      const i = n % grid.width
+      if (n < 0 || n >= texels || near[n] || !i || i === grid.width - 1 || n < grid.width || n >= texels - grid.width) continue
+      near[n] = 1; next.push(n)
+    }
+    edge = next
+  }
+  for (let t = 0; t < texels; t++) if (near[t] && t >= grid.width && t < texels - grid.width && t % grid.width && t % grid.width < grid.width - 1) shore.push(t)
+  const plan = { grid, texelDomain, texelCell, texelVessel, bed, open: Int32Array.from(open), shore: Int32Array.from(shore) }
   plans.set(layout, plan)
   return plan
 }

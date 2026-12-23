@@ -589,7 +589,7 @@ export class GardenPresentation3D {
 
 /**
  * The glazed beds as one height field per vessel, taken from the physics
- * plan: a vertex at every texel corner, carried two texels under the walls.
+ * plan: a vertex at every texel corner, carried on under the walls.
  */
 export function buildBedSurface(plan: SurfacePlan): THREE.BufferGeometry {
   const { grid, texelVessel, bed } = plan
@@ -600,7 +600,8 @@ export function buildBedSurface(plan: SurfacePlan): THREE.BufferGeometry {
   for (const vessel of vessels) {
     const include = new Uint8Array(width * height)
     for (let t = 0; t < include.length; t++) if (texelVessel[t] === vessel) include[t] = 2
-    for (let ring = 0; ring < 2; ring++) {
+    // The beds run on 0.3 m under the walls, whatever the texel size.
+    for (let ring = 0; ring < Math.round(0.3 / cell); ring++) {
       const current = include.slice()
       for (let j = 1; j < height - 1; j++) for (let i = 1; i < width - 1; i++) {
         const t = j * width + i
