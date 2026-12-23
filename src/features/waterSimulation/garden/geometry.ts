@@ -450,7 +450,7 @@ function channelSupports(layout: GardenLayout, ground: (x: number, y: number) =>
  */
 export function buildGardenSolids(layout: GardenLayout, ground: (x: number, y: number) => number = () => 0): GardenSolids {
   const walls: THREE.BufferGeometry[] = []
-  const beds: THREE.BufferGeometry[] = []
+  const floors: THREE.BufferGeometry[] = []
   const trim: THREE.BufferGeometry[] = []
   const soil: THREE.BufferGeometry[] = []
   for (const vessel of layout.vessels) {
@@ -470,17 +470,27 @@ export function buildGardenSolids(layout: GardenLayout, ground: (x: number, y: n
     }
     // Beds: the full interior at the lowest level, raised terraces for upper
     // pools. Each terrace edge is a clean step the water pours over.
-    for (const region of vessel.interior) beds.push(flat(region, vessel.baseFloor))
+    for (const region of vessel.interior) floors.push(flat(region, vessel.baseFloor))
     for (const pool of layout.pools.filter(p => p.vessel === vessel.index)) {
       if (pool.floor > vessel.baseFloor + 0.001) {
-        for (const region of regions(offset(shapeOf(pool.region), 0.045))) beds.push(slab(region, vessel.baseFloor, pool.floor))
+        for (const region of regions(offset(shapeOf(pool.region), 0.045))) floors.push(slab(region, vessel.baseFloor, pool.floor))
       }
     }
-    // A planted island: a slim ring holding a low cushion of soil.
-    for (const at of spec.planters) {
-      trim.push(turned([[0.29, vessel.top - 0.03], [0.335, vessel.top - 0.03], [0.345, vessel.top + 0.012], [0.338, vessel.top + 0.034], [0.32, vessel.top + 0.042], [0.302, vessel.top + 0.034], [0.294, vessel.top + 0.01], [0.29, vessel.top - 0.03]], at[0], at[1], 48))
-      const mound = turned([[0.3, vessel.top + 0.008], [0.2, vessel.top + 0.026], [0.09, vessel.top + 0.036], [0, vessel.top + 0.038]], at[0], at[1], 32)
-      soil.push(mound)
+    // A planted island: a slim ring holding a low cushion of soil. Trees set
+    // on an island get a bed as wide as it allows.
+    const beds: { at: Vec2; r: number }[] = spec.planters.map(at => ({ at, r: 0.29 }))
+    for (const { kind, at, z } of layout.design.plants) {
+      if (z === undefined || Math.abs(z - vessel.top) > 0.15 || kind === 'lotus' || kind === 'lantern' || kind === 'stones') continue
+      if (spec.planters.some(other => Math.hypot(other[0] - at[0], other[1] - at[1]) < 0.4)) continue
+      const fits = (r: number) => Array.from({ length: 24 }, (_, i) => i / 24 * Math.PI * 2).every(a => vessel.walls.some(region => regionContains(region, [at[0] + Math.cos(a) * r, at[1] + Math.sin(a) * r])))
+      let r = 0.8
+      while (r > 0.16 && !fits(r + 0.13)) r -= 0.03
+      if (r > 0.16) beds.push({ at, r })
+    }
+    for (const { at, r } of beds) {
+      trim.push(turned([[r, vessel.top - 0.03], [r + 0.045, vessel.top - 0.03], [r + 0.055, vessel.top + 0.012], [r + 0.048, vessel.top + 0.034], [r + 0.03, vessel.top + 0.042], [r + 0.012, vessel.top + 0.034], [r + 0.004, vessel.top + 0.01], [r, vessel.top - 0.03]], at[0], at[1], 48))
+      const rise = 0.03 + r * 0.05
+      soil.push(turned([[r + 0.01, vessel.top + 0.008], [r * 0.7, vessel.top + rise * 0.7], [r * 0.3, vessel.top + rise * 0.96], [0, vessel.top + rise]], at[0], at[1], 32))
     }
   }
   // Spouts and chutes leave through the rim as one gutter; noria and screw
@@ -572,7 +582,7 @@ export function buildGardenSolids(layout: GardenLayout, ground: (x: number, y: n
     return merged
   }
   return {
-    walls: merge(walls), beds: merge(beds), trim: merge(trim),
+    walls: merge(walls), beds: merge(floors), trim: merge(trim),
     planterSoil: soil.length ? merge(soil) : null,
     brass: merge(brass), openings: merge(openings), bowl: clean(bowl),
   }

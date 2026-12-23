@@ -3,6 +3,7 @@ import type { CompiledVessel, GardenLayout } from './layout'
 import {
   boundsOf, offset, polygon, rasterize, regionArea, regionContains, regions, strokes, union, type Bounds, type Region, type Ring, type Shape2, type Vec2,
 } from './polygon'
+import { boulderGeometry, createStoneMaterial } from './plants'
 import { TIPPER_ARM, TIPPER_RADIUS, tipperLowest } from './mechanics'
 
 /**
@@ -47,6 +48,9 @@ export interface Terrain {
   open: Float32Array
   /** Ground height; 0 on the open lawn and beyond the island. */
   height(x: number, y: number): number
+  /** `ceramic` and `inland` between the grid points. */
+  ceramicAt(at: Vec2): number
+  inlandAt(at: Vec2): number
   normal(x: number, y: number): [number, number, number]
   /** Nearest spot clear of basins and channels by `room`, inside the island. */
   settle(at: Vec2, room: number): Vec2
@@ -344,6 +348,8 @@ export function buildTerrain(layout: GardenLayout): Terrain {
   const height = (x: number, y: number) => sample(heights, 0, x, y)
   return {
     island, thickness: ISLAND_THICKNESS, bounds, grid, heights, ceramic, inland, open, height,
+    ceramicAt: ([x, y]) => sample(ceramic, FAR, x, y),
+    inlandAt: ([x, y]) => sample(inland, -FAR, x, y),
     normal(x, y) {
       const e = CELL, dx = (height(x + e, y) - height(x - e, y)) / (2 * e), dy = (height(x, y + e) - height(x, y - e)) / (2 * e), l = Math.hypot(dx, dy, 1)
       return [-dx / l, -dy / l, 1 / l]
@@ -383,7 +389,7 @@ export function gardenTerrain(layout: GardenLayout): Terrain {
 
 /** Colours of the ground; muted so porcelain and water stay the brightest things. */
 const GROUND = {
-  turf: '#a2a784', moss: '#848e68', straw: '#bcb390', gravel: '#d3cab9', soil: '#7d6650', rock: '#bdb2a1', paving: '#cbc3b5',
+  turf: '#a9af89', moss: '#919b75', straw: '#bbb492', gravel: '#c6bdac', soil: '#86705a', rock: '#c0b6a6', paving: '#bdb5a6',
 }
 
 const GROUND_GLSL = /* glsl */ `
@@ -409,10 +415,18 @@ const GROUND_GLSL = /* glsl */ `
   }
   /** Turf seen from above: broad drifts of moss and dry grass. */
   vec3 landTurf(vec2 p) {
-    float drift = landNoise(p * 0.45 + 3.7) * 0.6 + landNoise(p * 1.5 - 8.1) * 0.4;
+    float drift = landNoise(p * 0.45 + 3.7) * 0.72 + landNoise(p * 1.5 - 8.1) * 0.28;
     float patchy = landNoise(p * 4.3 + 21.0);
     vec3 turf = mix(uTurf, uMoss, smoothstep(0.42, 0.72, drift + (patchy - 0.5) * 0.25));
     return mix(turf, uStraw, smoothstep(0.6, 0.86, landNoise(p * 0.8 + 40.0) + (patchy - 0.5) * 0.3) * 0.55);
+  }
+  /** Lie of short grass: three layers of blades crossing each other, brightest on top. Read in 3D, so banks do not stretch it. */
+  float landBlades(vec3 p) {
+    vec2 q = p.xy + p.z * vec2(0.61, 0.83);
+    float a = landNoise(vec2(dot(q, vec2(0.94, 0.34)) * 96.0, dot(q, vec2(-0.34, 0.94)) * 19.0));
+    float b = landNoise(vec2(dot(q, vec2(0.17, 0.98)) * 88.0, dot(q, vec2(-0.98, 0.17)) * 17.0) + 31.0);
+    float c = landNoise(vec2(dot(q, vec2(-0.77, 0.64)) * 104.0, dot(q, vec2(-0.64, -0.77)) * 21.0) + 67.0);
+    return max(a, max(b, c) * 0.94);
   }`
 
 /** Pebbles and flagstones: nearest cell (F1), second nearest (F2) and its id. */
@@ -449,7 +463,7 @@ function passWorld(shader: Shader, uniforms: Record<string, THREE.IUniform>): vo
     .replace('#include <common>', `#include <common>\nvarying vec3 vLand;\nvarying vec3 vLandNormal;\n${GROUND_GLSL}\n${CELLS_GLSL}`)
 }
 
-/** The top of the island: turf, bare rock on banks, and the authored patches. */
+/** The top of the island: turf, thinner on banks, and the authored patches. */
 function createLawnMaterial(uniforms: GroundUniforms): THREE.MeshStandardMaterial {
   // An open sheet: the hill itself has to shade the lawn behind it.
   const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0, envMapIntensity: 0.55, shadowSide: THREE.DoubleSide })
@@ -467,32 +481,18 @@ function createLawnMaterial(uniforms: GroundUniforms): THREE.MeshStandardMateria
         float fine = 1.0 - smoothstep(0.004, 0.016, landPixel), mid = 1.0 - smoothstep(0.012, 0.06, landPixel);
         float wobble = landNoise(landP * 7.0) - 0.5;
         vec3 ground = landTurf(landP);
-        // Blades: light tips over a dark thatch, in small whorls.
-        float tuft = landNoise(landP * 15.0 + wobble), blade = landNoise(landP * vec2(74.0, 61.0) + tuft * 3.0);
-        ground *= 1.0 + (tuft - 0.5) * 0.34 * mid + (blade - 0.5) * 0.6 * fine;
-        vec2 landSlope = vec2(0.0);
-        {
-          vec2 e = vec2(0.02, 0.0);
-          float h = landNoise(landP * 9.0), hx = landNoise((landP + e.xy) * 9.0), hy = landNoise((landP + e.yx) * 9.0);
-          landSlope += vec2(hx - h, hy - h) * 1.6 * mid;
-          landSlope += (vec2(blade, landNoise(landP * vec2(57.0, 83.0) - tuft * 3.0)) - 0.5) * 0.7 * fine;
-        }
+        // Blades: light tips over a dark thatch, in soft whorls.
+        float tuft = landNoise3(vLand * vec3(8.0, 8.0, 6.0)), blade = landBlades(vLand);
+        float nap = (landNoise3(vLand * 27.0) - 0.5) * (1.0 - smoothstep(0.012, 0.034, landPixel));
+        ground *= 1.0 + (tuft - 0.5) * 0.16 * mid + nap * 0.34 * (1.0 - fine * 0.7) + (blade - 0.68) * 0.95 * fine;
+        vec2 landSlope = (vec2(tuft, landNoise3(vLand * vec3(8.0, 8.0, 6.0) + 5.3)) - 0.5) * 0.45 * mid + (vec2(blade, landNoise(landP * 70.0)) - 0.6) * 0.45 * fine;
         // Moss: a low, dense cushion.
         float moss = smoothstep(-0.02, 0.1, vCover.w + wobble * 0.18);
-        ground = mix(ground, uMoss * (0.78 + 0.4 * landNoise(landP * 5.0) + (blade - 0.5) * 0.3 * fine), moss);
-        landSlope = mix(landSlope, vec2(landNoise(landP * 5.0 + 0.4) - 0.5, landNoise(landP * 5.0 - 9.4) - 0.5) * 0.7 * mid, moss * 0.7);
-        // Banks too steep for turf show the rock under it.
-        float rock = 1.0 - smoothstep(0.42, 0.55, vLandNormal.z + (landNoise(landP * 1.9) - 0.5) * 0.16 + (landNoise(landP * 6.7) - 0.5) * 0.14 + wobble * 0.08);
-        if (rock > 0.001) {
-          // Weathered limestone: soft beds bent by noise, a few dark clefts.
-          float warp = landNoise3(vLand * 1.1) * 2.6 + landNoise3(vLand * 3.7) * 0.8;
-          float beds = landNoise(vec2(vLand.z * 5.0 + warp, 3.0)), grain = landNoise3(vLand * vec3(8.0, 8.0, 14.0));
-          float cleft = 1.0 - smoothstep(0.0, 0.055, abs(landNoise3(vLand * vec3(2.3, 2.3, 3.4) + 7.0) - 0.5));
-          vec3 stone = uRock * (0.8 + 0.3 * (beds - 0.5) + (grain - 0.5) * 0.34 * mid + (landNoise3(vLand * 48.0) - 0.5) * 0.18 * fine);
-          stone = mix(stone, uMoss * 0.85, smoothstep(0.55, 0.8, landNoise3(vLand * 2.7 + 20.0)) * 0.5) * (1.0 - 0.38 * cleft * mid);
-          ground = mix(ground, stone, rock);
-          landSlope = mix(landSlope, (vec2(grain, landNoise3(vLand * vec3(9.0, 9.0, 17.0) + 4.0)) - 0.5) * 1.1 * mid + (beds - 0.5) * vLandNormal.xy * 0.9, rock);
-        }
+        ground = mix(ground, uMoss * (0.74 + 0.4 * landNoise3(vLand * 13.0) + (blade - 0.68) * 0.5 * fine), moss);
+        landSlope = mix(landSlope, (vec2(landNoise3(vLand * 13.0 + 0.4), landNoise3(vLand * 13.0 - 9.4)) - 0.5) * 0.8 * mid, moss * 0.7);
+        // Steep banks hold less grass: thin turf over mossy soil.
+        float steep = 1.0 - smoothstep(0.34, 0.62, vLandNormal.z + (landNoise3(vLand * 2.3) - 0.5) * 0.14);
+        ground = mix(ground, mix(uMoss * 0.8, uSoil * 0.95, landNoise3(vLand * 5.0) * 0.7) * (0.9 + (blade - 0.68) * 0.6 * fine), steep * 0.6);
         // Loose pebbles: gravel patches, and a narrow drain strip where the
         // ground meets the ceramic.
         float drain = 1.0 - smoothstep(0.075, 0.115, vCover.x + wobble * 0.05);
@@ -500,7 +500,7 @@ function createLawnMaterial(uniforms: GroundUniforms): THREE.MeshStandardMateria
         if (gravel > 0.001) {
           vec4 pebble = landCells(landP * 27.0);
           float pebbles = 1.0 - smoothstep(0.004, 0.02, landPixel);
-          vec3 loose = uGravel * mix(0.95, (0.84 + 0.3 * pebble.z) * mix(0.68, 1.04, smoothstep(0.02, 0.3, pebble.y - pebble.x)), pebbles);
+          vec3 loose = uGravel * mix(0.93, (0.76 + 0.42 * pebble.z) * mix(0.6, 1.04, smoothstep(0.02, 0.32, pebble.y - pebble.x)), pebbles) * (0.94 + 0.12 * landNoise(landP * 1.3));
           loose *= mix(vec3(1.0), vec3(1.05, 0.99, 0.92), landHash(vec2(pebble.z, 3.0)) * pebbles);
           ground = mix(ground, loose, gravel);
           landSlope = mix(landSlope, -vec2(cos(pebble.w), sin(pebble.w)) * pebble.x * 0.9 * pebbles, gravel);
@@ -545,22 +545,22 @@ function createSlabMaterial(uniforms: GroundUniforms): THREE.MeshStandardMateria
         float facePixel = max(length(dFdx(face)), length(dFdy(face)));
         float fine = 1.0 - smoothstep(0.004, 0.016, facePixel), mid = 1.0 - smoothstep(0.03, 0.11, facePixel);
         float ragged = landNoise(vec2(vAlong * 9.0, 2.0)) * 0.6 + landNoise(vec2(vAlong * 31.0, 7.0)) * 0.4;
-        vec3 turf = landTurf(vLand.xy) * (1.0 + (landNoise(face * vec2(70.0, 26.0)) - 0.5) * 0.5 * fine + (landNoise(face * vec2(16.0, 9.0)) - 0.5) * 0.3 * mid);
-        turf *= mix(0.62, 1.0, smoothstep(-0.16, -0.03, vLand.z));
+        vec3 turf = landTurf(vLand.xy) * (1.0 + (landBlades(vLand) - 0.68) * 0.95 * fine + (landNoise3(vLand * vec3(8.0, 8.0, 6.0)) - 0.5) * 0.3 * mid);
+        turf *= mix(0.7, 1.0, smoothstep(-0.14, -0.03, vLand.z));
         vec3 earth = uSoil * (0.8 + 0.4 * landNoise(face * vec2(5.0, 16.0)) + (landNoise(face * 60.0) - 0.5) * 0.35 * fine);
         // Pebbles sit in the soil here and there.
         vec4 grit = landCells(face * vec2(9.0, 13.0) + landNoise(face * 6.0) * 0.8);
         earth = mix(earth, mix(uSoil * 1.25, uRock * 0.8, grit.z), step(0.8, grit.z) * (1.0 - smoothstep(0.12, 0.3 * grit.z, grit.x)) * 0.8 * mid);
         // Beds of stone, each course its own shade, split by a few joints.
         float dip = landNoise(vec2(vAlong * 0.35, 4.0)) * 0.09 + landNoise(vec2(vAlong * 1.6, 9.0)) * 0.03 + landNoise(face * vec2(5.0, 7.0)) * 0.035;
-        float course = (vLand.z + dip) / 0.125, layer = floor(course), within = fract(course);
+        float course = (vLand.z + dip + 0.035) / 0.135, layer = floor(course), within = fract(course);
         float block = vAlong * 1.9 + landHash(vec2(layer, 3.0)) * 9.0 + landNoise(vec2(vAlong * 1.7, layer * 5.0)) * 1.3 + within * 0.12;
         float tone = landHash(vec2(layer, 11.0)) * 0.5 + landHash(vec2(floor(block), layer)) * 0.5;
         float crack = max((1.0 - smoothstep(0.03, 0.1, min(within, 1.0 - within))), 1.0 - smoothstep(0.012, 0.035, min(fract(block), 1.0 - fract(block))));
         vec3 stone = uRock * (0.84 + 0.3 * tone + (landNoise(face * vec2(7.0, 11.0)) - 0.5) * 0.3 * mid + (landNoise(face * vec2(29.0, 37.0)) - 0.5) * 0.18 * fine);
         stone = mix(stone, uRock * 0.42, crack * 0.7);
         stone = mix(stone, uMoss * 0.8, smoothstep(0.62, 0.85, landNoise(face * vec2(1.6, 4.0) + 17.0)) * 0.45);
-        float soilLine = -0.335 - dip * 0.6 - ragged * 0.03, turfLine = -0.135 - ragged * 0.055;
+        float soilLine = -0.25 - dip * 0.35 - ragged * 0.03, turfLine = -0.112 - ragged * 0.05;
         vec3 side = mix(stone, earth, smoothstep(soilLine - 0.012, soilLine + 0.012, vLand.z));
         side = mix(side, turf, smoothstep(turfLine - 0.008, turfLine + 0.008, vLand.z));
         diffuseColor.rgb *= side;
@@ -569,7 +569,7 @@ function createSlabMaterial(uniforms: GroundUniforms): THREE.MeshStandardMateria
         normal = normalize(normal + mat3(viewMatrix) * vec3(relief * 0.5, -relief * 0.5, relief * 0.7 + crack * 0.25 * step(vLand.z, soilLine)));`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         // Less sky under the overhang and towards the studio floor.
-        float shelter = mix(0.62, 1.0, smoothstep(-0.72, -0.4, vLand.z)) * mix(1.0, 0.72, smoothstep(-0.28, -0.17, vLand.z) * step(vLand.z, turfLine));
+        float shelter = mix(0.62, 1.0, smoothstep(-0.72, -0.4, vLand.z)) * mix(1.0, 0.72, smoothstep(-0.24, -0.15, vLand.z) * step(vLand.z, turfLine));
         reflectedLight.indirectDiffuse *= shelter;`)
   }
   material.customProgramCacheKey = () => 'garden-slab-v1'
@@ -615,7 +615,10 @@ function createStudioFloorMaterial(background: THREE.IUniform<THREE.Color>, halo
       .replace('gl_FragColor = vec4( color, opacity * ( 1.0 - getShadowMask() ) );', `
         float gap = texture2D(uHalo, (vFloor - uHaloBounds.xy) / uHaloBounds.zw).r * ${HALO.toFixed(1)};
         float contact = 1.0 - 0.4 * exp(-gap * 5.0) - 0.2 * exp(-gap * gap * 0.9) * smoothstep(${HALO.toFixed(1)}, ${(HALO * 0.6).toFixed(1)}, gap);
-        vec3 shade = mix(vec3(0.70, 0.69, 0.70), vec3(1.0), getShadowMask()) * mix(vec3(0.62, 0.58, 0.55), vec3(1.0), contact);
+        // The sun's shadow dissolves with distance: only the slab and what
+        // stands at its edge throw one, soft and without stray flecks.
+        float thrown = smoothstep(0.12, 1.0, 1.0 - getShadowMask()) * (1.0 - smoothstep(0.5, 2.4, gap));
+        vec3 shade = mix(vec3(1.0), vec3(0.70, 0.69, 0.70), thrown) * mix(vec3(0.62, 0.58, 0.55), vec3(1.0), contact);
         // Straight to the screen the backdrop is already display-encoded.
         #ifdef TONE_MAPPING
           shade = pow(shade, vec3(0.4545));
@@ -684,25 +687,24 @@ function lawnGeometry(layout: GardenLayout, terrain: Terrain): THREE.BufferGeome
 /** Profile of the slab's side: outward offset and height of each row. */
 const SLAB_PROFILE: readonly (readonly [number, number, number])[] = [
   // The rounded, overhanging lip of turf (offset, height, roughness).
-  [-0.16, -0.006, 0], [-0.07, -0.005, 0], [-0.02, -0.013, 0], [0.018, -0.032, 0.004], [0.043, -0.063, 0.01], [0.05, -0.1, 0.016], [0.036, -0.138, 0.02], [0.004, -0.165, 0.02],
+  [-0.16, -0.006, 0], [-0.07, -0.005, 0], [-0.02, -0.013, 0], [0.014, -0.03, 0.004], [0.034, -0.058, 0.01], [0.036, -0.09, 0.016], [0.02, -0.122, 0.02], [-0.008, -0.142, 0.02],
   // Soil, set back under it.
-  [-0.03, -0.185, 0.016], [-0.045, -0.235, 0.02], [-0.05, -0.3, 0.024], [-0.04, -0.33, 0.03],
-  // Bedded stone, stepping in towards the floor.
-  [-0.012, -0.35, 0.05], [0, -0.385, 0.055], [-0.006, -0.445, 0.055], [-0.05, -0.47, 0.045], [-0.045, -0.495, 0.055], [-0.052, -0.565, 0.06],
-  [-0.115, -0.592, 0.05], [-0.115, -0.615, 0.055], [-0.13, -0.69, 0.05], [-0.18, -ISLAND_THICKNESS, 0.03],
+  [-0.03, -0.16, 0.014], [-0.036, -0.2, 0.018], [-0.028, -0.245, 0.024], [-0.008, -0.262, 0.03],
+  // Bedded stone: a plinth that stands forward again, so it is seen from above.
+  [0.03, -0.278, 0.045], [0.05, -0.305, 0.05], [0.052, -0.385, 0.055], [0.028, -0.41, 0.045], [0.04, -0.435, 0.055], [0.044, -0.52, 0.06],
+  [0.006, -0.548, 0.05], [0.018, -0.572, 0.055], [0.01, -0.66, 0.05], [-0.05, -ISLAND_THICKNESS, 0.03],
 ]
 
 function slabGeometry(terrain: Terrain): THREE.BufferGeometry {
-  const ring = resampleRing(terrain.island, 0.1), n = ring.length, rows = SLAB_PROFILE.length
+  const step = 0.15, ring = resampleRing(terrain.island, step), n = ring.length, rows = SLAB_PROFILE.length
   const positions: number[] = [], along: number[] = [], index: number[] = []
-  const step = 0.1
   for (let i = 0; i <= n; i++) {
     const p = ring[i % n], before = ring[(i + n - 1) % n], after = ring[(i + 1) % n]
     const tx = after[0] - before[0], ty = after[1] - before[1], l = Math.hypot(tx, ty) || 1, nx = ty / l, ny = -tx / l
     // The noise runs around the ring and has to close on itself: it is read
     // from the point's own place, not from the arc length.
     SLAB_PROFILE.forEach(([out, z, rough]) => {
-      const course = z < -0.34 ? Math.round(z / 0.12) * 7.3 : z * 9
+      const course = z < -0.27 ? Math.round(z / 0.12) * 7.3 : z * 9
       const bump = (noise2(p[0] * 2.1 + course, p[1] * 2.1 - course) - 0.5) * 1.5 + (noise2(p[0] * 6.3 - course, p[1] * 6.3 + 11) - 0.5) * 0.8
       const o = out + bump * rough
       positions.push(p[0] + nx * o, p[1] + ny * o, z)
@@ -734,8 +736,8 @@ function slabGeometry(terrain: Terrain): THREE.BufferGeometry {
 /** A few tapering blades fanning out of one root, unit height, normals up. */
 function tuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [], normals: number[] = []
-  for (let k = 0; k < 8; k++) {
-    const a = k * 2.399963, lean = 0.16 + (k % 4) * 0.13, w = 0.085, tall = 0.62 + ((k * 5) % 8) / 8 * 0.38
+  for (let k = 0; k < 6; k++) {
+    const a = k * 2.399963, lean = 0.2 + (k % 3) * 0.17, w = 0.08, tall = 0.62 + ((k * 5) % 6) / 6 * 0.38
     const cx = Math.cos(a), cy = Math.sin(a), rx = cx * 0.13 * (k % 3), ry = cy * 0.13 * (k % 3)
     positions.push(rx - cy * w, ry + cx * w, 0, rx + cy * w, ry - cx * w, 0, rx + cx * lean, ry + cy * lean, tall)
     for (let v = 0; v < 3; v++) normals.push(cx * 0.25, cy * 0.25, 1)
@@ -772,6 +774,10 @@ function steppingStoneGeometry(): THREE.BufferGeometry {
 /** Spots for the stepping stones along the authored paths, on open ground only. */
 export function steppingStones(layout: GardenLayout, terrain: Terrain): { at: Vec2; heading: number; size: number }[] {
   const stones: { at: Vec2; heading: number; size: number }[] = []
+  // A path leads past the planting, not under it.
+  const planted = layout.design.plants.filter(plant => plant.z === undefined).map(plant => ({
+    at: terrain.settle(plant.at, 0.12 + 0.24 * plant.scale), room: plant.scale * (plant.kind === 'stones' ? 0.6 : plant.kind === 'flowers' || plant.kind === 'fern' ? 0.3 : 0.18),
+  }))
   ;(layout.design.landscape?.paths ?? []).forEach((path, p) => {
     let due = 0
     for (let i = 1; i < path.length; i++) {
@@ -782,13 +788,58 @@ export function steppingStones(layout: GardenLayout, terrain: Terrain): { at: Ve
         const at: Vec2 = [ax + ux * due - uy * side, ay + uy * due + ux * side]
         const size = 0.42 + hash2(n, 8) * 0.12
         const c = Math.round((at[1] - terrain.grid.y0) / CELL) * terrain.grid.width + Math.round((at[0] - terrain.grid.x0) / CELL)
-        if ((terrain.ceramic[c] ?? 0) > size * 0.5 + 0.03 && (terrain.inland[c] ?? 0) > size * 0.5 + 0.1) stones.push({ at, heading: Math.atan2(uy, ux) + (hash2(n, 5) - 0.5) * 0.7, size })
+        if ((terrain.ceramic[c] ?? 0) > size * 0.5 + 0.03 && (terrain.inland[c] ?? 0) > size * 0.5 + 0.1
+          && planted.every(plant => Math.hypot(plant.at[0] - at[0], plant.at[1] - at[1]) > plant.room + size * 0.5)) stones.push({ at, heading: Math.atan2(uy, ux) + (hash2(n, 5) - 0.5) * 0.7, size })
         due += 0.56 + hash2(n, 6) * 0.06
       }
       due -= length
     }
   })
   return stones
+}
+
+/** Where to plant the authored flower patches: a loose, even scatter. */
+export function flowerSpots(layout: GardenLayout, terrain: Terrain): { at: Vec2; scale: number }[] {
+  const spots: { at: Vec2; scale: number }[] = []
+  for (const patch of layout.design.landscape?.patches ?? []) if (patch.kind === 'flowers') {
+    const region: Region = { outer: patch.outline, holes: [] }, box = boundsOf([patch.outline]), step = Math.max(0.42, Math.sqrt(regionArea(region) / 60))
+    for (let j = 0, y = box.minY; y <= box.maxY; j++, y += step * 0.87) for (let i = 0, x = box.minX; x <= box.maxX; i++, x += step) {
+      const at: Vec2 = [x + ((j % 2) * 0.5 + (hash2(i, j + 40) - 0.5) * 0.7) * step, y + (hash2(i + 40, j) - 0.5) * 0.7 * step]
+      if (!regionContains(region, at) || terrain.ceramicAt(at) < 0.25 || terrain.inlandAt(at) < 0.3) continue
+      spots.push({ at, scale: 0.75 + hash2(i + 9, j + 9) * 0.45 })
+    }
+  }
+  return spots
+}
+
+/** Boulders showing through the turf of the steeper banks, in loose clusters. */
+export function outcrops(layout: GardenLayout, terrain: Terrain): { at: Vec2; size: number; turn: number }[] {
+  const { grid, inland, open } = terrain, rocks: { at: Vec2; size: number; turn: number }[] = []
+  const bare = (layout.design.landscape?.patches ?? []).map(patch => ({ outer: patch.outline, holes: [] } as Region)), path = steppingStones(layout, terrain)
+  const free = (x: number, y: number, size: number) => {
+    const c = Math.round((y - grid.y0) / CELL) * grid.width + Math.round((x - grid.x0) / CELL)
+    return open[c] > size + 0.3 && inland[c] > size + 0.35 && !bare.some(region => regionContains(region, [x, y]))
+      && path.every(stone => Math.hypot(stone.at[0] - x, stone.at[1] - y) > size + 0.45) && layout.design.plants.every(plant => Math.hypot(plant.at[0] - x, plant.at[1] - y) > size + 0.35)
+  }
+  const spots: { x: number; y: number; order: number }[] = []
+  for (let j = 0; j < grid.height; j += 2) for (let i = 0; i < grid.width; i += 2) {
+    const x = grid.x0 + i * CELL, y = grid.y0 + j * CELL, [, , nz] = terrain.normal(x, y)
+    if (nz < 0.8 && free(x, y, 0.3)) spots.push({ x, y, order: hash2(i, j) + (nz - 0.6) * 1.5 })
+  }
+  spots.sort((a, b) => a.order - b.order)
+  const chosen: { x: number; y: number }[] = []
+  for (const spot of spots) {
+    if (chosen.length >= 14) break
+    if (chosen.some(other => Math.hypot(other.x - spot.x, other.y - spot.y) < 2.3)) continue
+    chosen.push(spot)
+    const n = chosen.length, a = hash2(n, 60) * Math.PI * 2, lead = 0.2 + hash2(n, 61) * 0.16
+    ;[1, 0.66, 0.4, 0.3].slice(0, 2 + n % 3).forEach((share, k) => {
+      const size = lead * share, d = k ? lead * (0.85 + share * 0.75) : 0, b = a + [0, 0, 2.2, 3.9][k]
+      const x = spot.x + Math.cos(b) * d, y = spot.y + Math.sin(b) * d
+      if (free(x, y, size)) rocks.push({ at: [x, y], size, turn: hash2(n, 70 + k) * Math.PI * 2 })
+    })
+  }
+  return rocks
 }
 
 export class GardenLandscape {
@@ -810,14 +861,15 @@ export class GardenLandscape {
     add(new THREE.Mesh(slabGeometry(terrain), createSlabMaterial(uniforms)), 'garden-island-slab', true)
     const stones = steppingStones(layout, terrain)
     if (stones.length) add(this.stones(stones), 'garden-stepping-stones', true)
+    const rocks = outcrops(layout, terrain)
+    if (rocks.length) add(this.rocks(rocks), 'garden-outcrops', true)
     const tufts = this.tufts(layout, stones, createTuftMaterial(uniforms))
     add(tufts, 'garden-lawn-tufts', false)
     add(this.studioFloor(), 'garden-studio-floor', false)
   }
 
   private stones(stones: { at: Vec2; heading: number; size: number }[]): THREE.InstancedMesh {
-    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, envMapIntensity: 0.6 })
-    const mesh = new THREE.InstancedMesh(steppingStoneGeometry(), material, stones.length)
+    const mesh = new THREE.InstancedMesh(steppingStoneGeometry(), createStoneMaterial(0.25), stones.length)
     const matrix = new THREE.Matrix4(), color = new THREE.Color(), base = new THREE.Color(GROUND.paving)
     stones.forEach(({ at: [x, y], heading, size }, i) => {
       // Laid nearly level: the uphill edge sinks in, the lower one stands proud.
@@ -832,13 +884,28 @@ export class GardenLandscape {
     return mesh
   }
 
+  private rocks(rocks: ReturnType<typeof outcrops>): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(boulderGeometry(3), createStoneMaterial(0.7), rocks.length)
+    const matrix = new THREE.Matrix4(), color = new THREE.Color(), base = new THREE.Color(GROUND.rock)
+    rocks.forEach(({ at: [x, y], size, turn }, i) => {
+      // Bedded square to the bank, two thirds buried.
+      const n = this.terrain.normal(x, y), out = new THREE.Vector3(n[0], n[1], n[2] + 0.35).normalize()
+      const lie = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), out).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), turn))
+      matrix.compose(new THREE.Vector3(x, y, this.terrain.height(x, y) + size * 0.06), lie, new THREE.Vector3(size * 1.2, size * 0.9, size * 0.62))
+      mesh.setMatrixAt(i, matrix)
+      mesh.setColorAt(i, color.copy(base).multiplyScalar(0.84 + hash2(i, 33) * 0.16))
+    })
+    mesh.computeBoundingSphere()
+    return mesh
+  }
+
   /** Short grass standing in the turf, denser in drifts; none on stone, gravel or paths. */
   private tufts(layout: GardenLayout, stones: { at: Vec2; size: number }[], material: THREE.Material): THREE.InstancedMesh {
     const { terrain } = this, { grid, ceramic, inland, bounds } = terrain
     const bare = (layout.design.landscape?.patches ?? []).filter(patch => patch.kind !== 'flowers').map(patch => ({ outer: patch.outline, holes: [] } as Region))
     let lawn = 0
     for (let c = 0; c < ceramic.length; c++) if (ceramic[c] > 0.1 && inland[c] > 0) lawn++
-    const spacing = Math.max(0.105, Math.sqrt(lawn * CELL * CELL / 8000))
+    const spacing = Math.max(0.105, Math.sqrt(lawn * CELL * CELL / 10000))
     const matrices: number[] = []
     const matrix = new THREE.Matrix4(), up = new THREE.Vector3(0, 0, 1), scale = new THREE.Vector3(), place = new THREE.Vector3()
     const tilt = new THREE.Quaternion(), turn = new THREE.Quaternion(), normal = new THREE.Vector3()
@@ -851,7 +918,7 @@ export class GardenLandscape {
       const n = terrain.normal(px, py)
       if (n[2] < 0.64) continue
       if (bare.some(region => regionContains(region, [px, py])) || stones.some(stone => Math.hypot(stone.at[0] - px, stone.at[1] - py) < stone.size * 0.52)) continue
-      const tall = 0.035 + 0.05 * hash2(i + 3, j + 9) * (0.5 + noise2(px * 0.9 + 5, py * 0.9))
+      const tall = 0.04 + 0.07 * hash2(i + 3, j + 9) * (0.4 + noise2(px * 0.9 + 5, py * 0.9))
       tilt.setFromUnitVectors(up, normal.set(...n)); turn.setFromAxisAngle(up, hash2(i + 91, j) * 6.283)
       matrix.compose(place.set(px, py, terrain.height(px, py) - 0.004), tilt.multiply(turn), scale.set(0.05 + tall * 0.5, 0.05 + tall * 0.5, tall))
       matrices.push(...matrix.elements)

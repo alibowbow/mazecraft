@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { GARDEN_IDS, createGardenDesign, type GardenDesign } from './designs'
+import type { GardenDesign, GardenId } from './designs'
 import { compileCraft, craftTemplates } from './craft'
-import { compileGarden } from './layout'
+import { compileGarden, gardenLayout } from './layout'
 import { buildTerrain, ISLAND_THICKNESS, RIM_CLEARANCE } from './landscape'
 import { CHANNEL_BOTTOM, resample, tangents } from './geometry'
 import { regionContains, type Vec2 } from './polygon'
 import { TIPPER_ARM, TIPPER_RADIUS, tipperLowest } from './mechanics'
 
+const presets: GardenId[] = ['atelier', 'cascade', 'split', 'serpentine', 'garden']
 const designs: [string, () => GardenDesign][] = [
-  ...GARDEN_IDS.map(id => [id, () => createGardenDesign(id)] as [string, () => GardenDesign]),
+  ...presets.map(id => [id, () => gardenLayout(id).design] as [string, () => GardenDesign]),
   ...craftTemplates().map(template => [`craft-${template.id}`, () => compileCraft(template.course).design!] as [string, () => GardenDesign]),
 ]
 const inside = (ring: readonly Vec2[], point: Vec2) => regionContains({ outer: ring as Vec2[], holes: [] }, point)
@@ -93,7 +94,7 @@ describe.each(designs)('landscape of %s', (_, design) => {
 })
 
 describe('landscape options', () => {
-  const base = createGardenDesign(GARDEN_IDS[0])
+  const base = gardenLayout('atelier').design
   it('keeps the island flat when the hill is off, and raises mounds', () => {
     const flat = buildTerrain(compileGarden({ ...base, landscape: { hill: false } }))
     expect(Math.max(...flat.heights)).toBeLessThan(0.1)

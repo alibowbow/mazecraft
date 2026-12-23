@@ -14,8 +14,8 @@ import { GardenFloaters } from './floaters3d'
 import type { Listener } from './sound'
 import { createCeramicMaterial, createGardenUniforms, createWallDepthMaterial, createWaterMaterial, type GardenUniforms } from './materials'
 import { GardenFalls } from './falls'
-import { GardenPlants } from './plants'
-import { GardenLandscape, gardenTerrain, type Terrain } from './landscape'
+import { GardenPlants, PLANT_HEIGHT } from './plants'
+import { flowerSpots, GardenLandscape, gardenTerrain, type Terrain } from './landscape'
 import { GardenDevices } from './devices'
 import { GardenChannels } from './channels'
 import { createGardenSky } from './environment'
@@ -213,8 +213,9 @@ export class GardenPresentation3D {
       // Planting keeps clear of every basin and channel and stands on the
       // terrain; an authored height (on an island, on the water) is exact.
       const [x, y] = plant.z === undefined ? this.terrain.settle(plant.at, 0.12 + 0.24 * plant.scale) : plant.at
-      this.plants.add(plant.kind, x, y, plant.z ?? this.terrain.height(x, y), plant.scale, 17 + i * 31)
+      this.plants.add(plant.kind, x, y, plant.z ?? this.terrain.height(x, y), plant.scale, 17 + i * 31, plant.z === undefined ? this.terrain.height : undefined)
     })
+    flowerSpots(layout, this.terrain).forEach(({ at: [x, y], scale }, i) => this.plants.add('flowers', x, y, this.terrain.height(x, y), scale, 7001 + i * 13, this.terrain.height))
     for (const vessel of layout.vessels) vessel.spec.planters.forEach((at, i) => this.plants.add('rosemary', at[0], at[1], vessel.top - 0.04, 0.55, 5 + i * 13))
     this.plants.build()
     this.content.add(this.plants.group)
@@ -528,7 +529,7 @@ export class GardenPresentation3D {
     this.frame(width, height, zoom, panX, panY, orientation)
   }
 
-  /** Extent of the island, its basins and its tower in the plane of the default view. */
+  /** Extent of the island and all that stands on it in the plane of the default view. */
   private measureOverview(): { center: THREE.Vector3; width: number; height: number } {
     const orientation = new SurfaceTrackball().orientation
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(orientation), up = new THREE.Vector3(0, 1, 0).applyQuaternion(orientation), out = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation)
@@ -538,6 +539,7 @@ export class GardenPresentation3D {
     const { source } = layout
     points.push(new THREE.Vector3(source.tower[0], source.tower[1], source.lipZ + 0.5))
     for (const lift of layout.lifts) if (lift.kind !== 'screw') points.push(new THREE.Vector3(lift.center[0], lift.center[1], lift.hub + lift.radius))
+    for (const { kind, at: [x, y], scale, z } of layout.design.plants) points.push(new THREE.Vector3(x, y, (z ?? terrain.height(x, y)) + PLANT_HEIGHT[kind] * scale))
     const box = new THREE.Box2()
     for (const point of points) box.expandByPoint(new THREE.Vector2(point.dot(right), point.dot(up)))
     const middle = box.getCenter(new THREE.Vector2()), size = box.getSize(new THREE.Vector2())
