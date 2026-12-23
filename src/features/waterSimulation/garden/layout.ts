@@ -6,7 +6,7 @@ import {
   type Bounds, type Region, type Shape2, type Vec2,
 } from './polygon'
 import {
-  SILL_WHEEL_LIFT, SILL_WHEEL_RADIUS, SPOUT_WHEEL_DROP, spoutWheelRadius, TIPPER_RADIUS, tipperFrame, tipperLanding, type TipperFrame,
+  SILL_WHEEL_LIFT, SILL_WHEEL_RADIUS, SILL_WHEEL_REACH, SPOUT_WHEEL_DROP, spoutWheelRadius, TIPPER_RADIUS, tipperFrame, tipperLanding, type TipperFrame,
 } from './mechanics'
 
 /** Walls are cut this far under their faces so water edges hide inside them. */
@@ -122,8 +122,10 @@ export interface Wheel {
   width: number
   /** Overshot wheels are fed from above by a spout; undershot ones sit on a step. */
   overshot: boolean
-  /** Bed below the wheel, for its supports. */
+  /** What its supports stand on: the bed below, or the brim beside a gate. */
   base: number
+  /** Half the distance between those supports. */
+  span: number
 }
 
 export interface GardenLayout {
@@ -395,15 +397,16 @@ export function compileGarden(design: GardenDesign): GardenLayout {
     wheels.push({
       index: wheels.length, edge: index, center: add(edge.lipEnd!, edge.normal, radius * 0.75), z: edge.crest - SPOUT_WHEEL_DROP - radius,
       axis: [-edge.normal[1], edge.normal[0]], direction: edge.normal, radius, width: edge.width * 0.92, overshot: true, base: floor,
+      span: edge.width * 0.46 + 0.1,
     })
   }
   for (const index of sillWheels) {
     const edge = edges[index]
     const { point, tangent } = midpoint(edge.points)
     wheels.push({
-      index: wheels.length, edge: index, center: add(point, edge.normal, SILL_WHEEL_RADIUS + 0.04), z: edge.crest + SILL_WHEEL_LIFT,
+      index: wheels.length, edge: index, center: add(point, edge.normal, SILL_WHEEL_REACH), z: edge.crest + SILL_WHEEL_LIFT,
       axis: tangent, direction: edge.normal, radius: SILL_WHEEL_RADIUS, width: Math.max(0.3, edge.width * 0.78), overshot: false,
-      base: pools[edge.b].floor,
+      base: pools[edge.b].brim, span: edge.width / 2 + 0.07,
     })
   }
   const { source: sourceSpec } = design

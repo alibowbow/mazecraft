@@ -73,10 +73,21 @@ export function spoutWheelRadius(crest: number, floor: number): number {
   return Math.max(0.14, Math.min(0.3, (crest - SPOUT_WHEEL_DROP - floor - 0.08) / 2))
 }
 
-export const SILL_WHEEL_RADIUS = 0.24
-/** Sill wheels ride this high above the crest (their paddles dip below it). */
-export const SILL_WHEEL_LIFT = 0.16
-export const WHEEL_PADDLES = 10
+/**
+ * A sill wheel's axle rests on the walls beside the gate, high enough for a
+ * duck to ride through between two paddles; the tips just clear the crest and
+ * dip into the sheet running over it.
+ */
+export const SILL_WHEEL_RADIUS = 0.45
+export const SILL_WHEEL_LIFT = SILL_WHEEL_RADIUS + 0.01
+/** The wheel stands over the gate, a little way down the fall. */
+export const SILL_WHEEL_REACH = 0.06
+const SPOUT_WHEEL_BUCKETS = 12
+const SILL_WHEEL_PADDLES = 7
+
+export function paddleCount(wheel: { overshot: boolean }): number {
+  return wheel.overshot ? SPOUT_WHEEL_BUCKETS : SILL_WHEEL_PADDLES
+}
 
 const smooth = (t: number) => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x) }
 

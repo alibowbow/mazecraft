@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { type Edge, type GardenLayout, type Lift, type Tipper, type Wheel } from './layout'
 import type { GardenState } from './simulation'
 import { NORIA_POT, NORIA_POTS, SCREW_PITCH } from './physics/world'
-import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, WHEEL_PADDLES } from './mechanics'
+import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, paddleCount } from './mechanics'
 
 interface Part { group: THREE.Group; pivot: THREE.Object3D }
 
@@ -195,44 +195,71 @@ export class GardenDevices {
     group.rotation.z = Math.atan2(wheel.direction[1], wheel.direction[0])
     const pivot = new THREE.Group()
     group.add(pivot)
-    const r = wheel.radius, w = wheel.width
+    const r = wheel.radius, w = wheel.width, count = paddleCount(wheel), { span } = wheel, foot = wheel.base - wheel.z
     const wood: THREE.BufferGeometry[] = []
-    for (const side of [-1, 1]) {
-      // Side shrouds: a solid annulus each side, joined to the hub by spokes.
-      for (const face of [-1, 1]) {
-        const shroud = new THREE.RingGeometry(r * 0.58, r, 48)
-        shroud.rotateX(face * Math.PI / 2)
-        shroud.translate(0, side * w / 2 + face * 0.009, 0)
-        wood.push(shroud)
+    if (wheel.overshot) {
+      // Side shrouds: a solid annulus each side, joined to the hub by spokes, close the buckets.
+      for (const side of [-1, 1]) {
+        for (const face of [-1, 1]) {
+          const shroud = new THREE.RingGeometry(r * 0.58, r, 48)
+          shroud.rotateX(face * Math.PI / 2)
+          shroud.translate(0, side * w / 2 + face * 0.009, 0)
+          wood.push(shroud)
+        }
+        const outer = new THREE.CylinderGeometry(r, r, 0.018, 48, 1, true)
+        outer.translate(0, side * w / 2, 0)
+        wood.push(outer)
+        for (let k = 0; k < 3; k++) {
+          const spoke = new THREE.BoxGeometry(r * 1.2, 0.024, 0.03)
+          spoke.rotateY(k / 3 * Math.PI)
+          spoke.translate(0, side * w / 2, 0)
+          wood.push(spoke)
+        }
       }
-      const outer = new THREE.CylinderGeometry(r, r, 0.018, 48, 1, true)
-      outer.translate(0, side * w / 2, 0)
-      wood.push(outer)
-      for (let k = 0; k < 3; k++) {
-        const spoke = new THREE.BoxGeometry(r * 1.2, 0.024, 0.03)
-        spoke.rotateY(k / 3 * Math.PI)
-        spoke.translate(0, side * w / 2, 0)
-        wood.push(spoke)
+      for (let k = 0; k < count; k++) {
+        // Shallow buckets: the boards lean into the flow.
+        const board = new THREE.BoxGeometry(0.022, w, r * 0.5)
+        board.rotateY(0.35)
+        board.translate(0, 0, r * 0.74)
+        board.rotateY(k / count * Math.PI * 2)
+        wood.push(board)
       }
-    }
-    const paddles = wheel.overshot ? WHEEL_PADDLES + 2 : WHEEL_PADDLES
-    for (let k = 0; k < paddles; k++) {
-      const a = k / paddles * Math.PI * 2
-      const paddle = new THREE.BoxGeometry(0.022, w, r * 0.5)
-      // Overshot wheels carry shallow buckets: paddles lean into the flow.
-      paddle.rotateY(wheel.overshot ? 0.35 : 0)
-      paddle.translate(0, 0, r * 0.74)
-      paddle.rotateY(a)
-      wood.push(paddle)
+    } else {
+      // An open wheel: a slim felloe each side, an arm to every paddle, and
+      // boards that leave the middle free for what floats through.
+      for (const side of [-1, 1]) for (const [radius, size] of [[r * 0.93, 0.02], [r * 0.6, 0.012]]) {
+        const felloe = new THREE.TorusGeometry(radius, size, 8, 56)
+        felloe.rotateX(Math.PI / 2)
+        felloe.translate(0, side * (w / 2 - 0.05), 0)
+        wood.push(felloe)
+      }
+      for (let k = 0; k < count; k++) {
+        const angle = k / count * Math.PI * 2
+        for (const side of [-1, 1]) {
+          const arm = new THREE.CylinderGeometry(0.013, 0.019, r * 0.97, 8)
+          arm.rotateX(Math.PI / 2)
+          arm.translate(0, side * (w / 2 - 0.05), r * 0.485)
+          arm.rotateY(angle)
+          wood.push(arm)
+        }
+        const board = new THREE.BoxGeometry(0.024, w, r * 0.38)
+        board.translate(0, 0, r * 0.8)
+        board.rotateY(angle)
+        wood.push(board)
+      }
     }
     this.mesh(merged(wood), this.teak, pivot, 'garden-wheel-paddles')
-    const hub = new THREE.CylinderGeometry(0.045, 0.045, w + 0.04, 16)
-    const axle = new THREE.CylinderGeometry(0.018, 0.018, wheel.overshot ? w + 0.26 : w / 0.78 + 0.34, 12)
-    this.mesh(merged([hub, axle]), this.brass, pivot, 'garden-wheel-hub')
-    if (wheel.overshot) {
-      const span = w / 2 + 0.1, base = wheel.base - wheel.z
-      this.mesh(merged([post(0, -span, base, 0.05), post(0, span, base, 0.05)]), this.ceramic, group, 'garden-wheel-posts')
-    }
+    const hub = new THREE.CylinderGeometry(wheel.overshot ? 0.045 : 0.03, wheel.overshot ? 0.045 : 0.03, w + 0.04, 16)
+    const caps = wheel.overshot ? [] : [-1, 1].map(side => {
+      const cap = new THREE.CylinderGeometry(0.06, 0.06, 0.05, 20)
+      cap.translate(0, side * (w / 2 - 0.05), 0)
+      return cap
+    })
+    const axle = new THREE.CylinderGeometry(0.018, 0.018, span * 2 + 0.08, 12)
+    this.mesh(merged([hub, axle, ...caps]), this.brass, pivot, 'garden-wheel-hub')
+    // Two posts carry the axle: from the bed under a fall, from the walls beside a gate.
+    const size = wheel.overshot ? 0.05 : 0.07
+    this.mesh(merged([-1, 1].map(side => post(0, side * span, foot, 0.05, size))), this.ceramic, group, 'garden-wheel-posts')
     this.group.add(group)
     return { group, pivot }
   }

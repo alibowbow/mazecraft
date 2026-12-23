@@ -16,7 +16,7 @@ export class BucketWheel {
   speed = 0
   readonly buckets: Float64Array
   readonly capacity: number
-  private readonly inertia: number
+  readonly inertia: number
   /** Water spilled from each bucket in the last step, at its angle. */
   readonly spilled: Float64Array
 
@@ -91,7 +91,7 @@ export class BucketWheel {
 export class PaddleWheel {
   angle = 0
   speed = 0
-  private readonly inertia: number
+  readonly inertia: number
 
   constructor(readonly radius: number, readonly width: number) {
     const mass = 25 * radius * width + 1.5
@@ -130,7 +130,7 @@ export class NoriaWheel {
   speed = 0
   readonly pots: Float64Array
   readonly motor: Motor
-  private readonly inertia: number
+  readonly inertia: number
   /** Scooped and poured volumes of the last step. */
   scooped = 0
   poured = 0
@@ -241,7 +241,7 @@ export class ScrewLift {
   readonly count: number
   readonly capacity: number
   readonly motor: Motor
-  private readonly inertia: number
+  readonly inertia: number
   scooped = 0
   poured = 0
 

@@ -164,7 +164,7 @@ describe.each(GARDEN_IDS)('%s water garden', { timeout: 120_000 }, id => {
     }
     layout.wheels.forEach((wheel, i) => {
       expect(run.turned[i], `wheel ${i} turns`).toBeGreaterThan(Math.PI)
-      expect(wheel.z - wheel.radius, `wheel ${i} clears its bed`).toBeGreaterThan(wheel.base)
+      expect(wheel.z - wheel.radius, `wheel ${i} clears its bed`).toBeGreaterThan(layout.pools[layout.edges[wheel.edge].b].floor)
     })
     layout.lifts.forEach((_, i) => expect(run.lifted[i], `lift ${i} lifts`).toBeGreaterThan(0.005))
     if (layout.siphons.length) expect(run.primes, 'the siphon primes').toBeGreaterThanOrEqual(1)

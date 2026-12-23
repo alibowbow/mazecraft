@@ -189,7 +189,7 @@ export class GardenSimulation {
       this.accumulator = Math.max(0, this.accumulator - TICK)
       if (this.floaterWorld && (this.floaterClock += TICK) >= FLOATER_TICK - 1e-9) {
         this.floaterClock -= FLOATER_TICK
-        this.stepFloaters(this.floaterWorld)
+        this.floaterWorld.step(FLOATER_TICK, this.world)
       }
     }
   }
@@ -214,15 +214,6 @@ export class GardenSimulation {
     const z = Math.max(Number.isFinite(level) ? level : pool.floor, pool.floor) + 0.35
     const jitter = () => (Math.random() - 0.5) * 0.3
     world.drop(kind, source.landing[0] + jitter(), source.landing[1] + jitter(), z)
-  }
-
-  private stepFloaters(world: FloaterWorld): void {
-    this.world.tippers.forEach((tube, i) => { this.deviceTipper[i] = tube.angle })
-    this.layout.wheels.forEach((_, i) => {
-      const bucket = this.world.bucketWheels[i], paddle = this.world.paddleWheels[i]
-      this.deviceWheel[i] = bucket ? bucket.angle : -(paddle?.angle ?? 0)
-    })
-    world.step(FLOATER_TICK, this.world, this.deviceTipper, this.deviceWheel)
   }
 
   reset(): void {

@@ -2,7 +2,7 @@ import type { Edge, GardenLayout } from '../layout'
 import { pathLength } from '../layout'
 import { rasterize, regionContains, type Vec2 } from '../polygon'
 import {
-  SPOUT_WHEEL_DROP, TIPPER_ARM, TIPPER_NODE, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, WHEEL_PADDLES, tipperPoint,
+  SPOUT_WHEEL_DROP, TIPPER_ARM, TIPPER_NODE, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, paddleCount, tipperPoint,
 } from '../mechanics'
 import { OpenChannel } from './channel'
 import { BucketWheel, NoriaWheel, PaddleWheel, ScrewLift, SiphonPipe } from './machines'
@@ -129,7 +129,7 @@ export class PhysicsWorld {
     for (let i = 0; i < layout.tippers.length; i++) this.tippers.push(new TipperBody(shape))
     this.wheelFed = new Uint8Array(layout.wheels.length)
     for (const wheel of layout.wheels) {
-      this.bucketWheels.push(wheel.overshot ? new BucketWheel(wheel.radius, wheel.width, WHEEL_PADDLES + 2) : null)
+      this.bucketWheels.push(wheel.overshot ? new BucketWheel(wheel.radius, wheel.width, paddleCount(wheel)) : null)
       this.paddleWheels.push(wheel.overshot ? null : new PaddleWheel(wheel.radius, wheel.width))
       const domain = wheel.overshot ? -1 : this.domainOfPool(layout.edges[wheel.edge].a)
       this.paddleCells.push({ domain, cells: domain >= 0 ? this.cellsNear(domain, wheel.center, 0.3) : new Int32Array(0) })

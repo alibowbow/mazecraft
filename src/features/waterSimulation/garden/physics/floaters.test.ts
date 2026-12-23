@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { createGardenDesign } from '../collection'
 import { compileGarden } from '../layout'
 import { GardenSimulation } from '../simulation'
-import { loadRapier, type Rapier } from './floaters'
+import { FLOATER_KINDS, loadRapier, type Rapier } from './floaters'
 
 const grid = { rows: 8, cols: 8, activeCellCount: 64 }
 let rapier: Rapier
@@ -40,6 +40,31 @@ describe('floating bodies (Rapier)', () => {
     expect(Math.abs(end[2] - (simulation.world.poolLevel(layout.source.pool)))).toBeLessThan(1.5)
     expect(Math.hypot(end[0] - start[0], end[1] - start[1])).toBeGreaterThan(0.2)
     expect(lowest).toBeGreaterThan(Math.min(level, 0) - 0.5)
+    simulation.dispose()
+  }, 120_000)
+
+  // Wheels and tubes once pushed with endless force, and drag taken explicitly
+  // overshot: both shot the lightest toys out of the garden.
+  it.each(['atelier', 'garden'] as const)('are carried through the machinery of %s, never thrown by it', id => {
+    const layout = compileGarden(createGardenDesign(id))
+    const simulation = new GardenSimulation(layout, grid), { bounds } = layout
+    for (let t = 0; t < 45; t += 0.25) simulation.advance(0.25, 1)
+    simulation.enableFloaters(rapier)
+    for (const kind of FLOATER_KINDS) simulation.dropFloater(kind)
+    let before = simulation.snapshot().garden.floaters.slice(), fastest = 0
+    for (let t = 0; t < 40; t += 0.1) {
+      simulation.advance(0.1, 1)
+      const now = simulation.snapshot().garden.floaters.slice()
+      expect(now.length).toBe(before.length)
+      for (let k = 0; k < now.length; k += 8) fastest = Math.max(fastest, Math.hypot(now[k] - before[k], now[k + 1] - before[k + 1], now[k + 2] - before[k + 2]) / 0.1)
+      before = now
+    }
+    // A free fall down the tallest step is about 4.5 m/s; nothing here may beat it.
+    expect(fastest).toBeLessThan(4.5)
+    for (let k = 0; k < before.length; k += 8) {
+      expect(before[k]).toBeGreaterThan(bounds.minX); expect(before[k]).toBeLessThan(bounds.maxX)
+      expect(before[k + 1]).toBeGreaterThan(bounds.minY); expect(before[k + 1]).toBeLessThan(bounds.maxY)
+    }
     simulation.dispose()
   }, 120_000)
 })

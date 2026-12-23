@@ -104,7 +104,7 @@ export class TipperBody {
   readonly tipVolume: number
   /** Tube (with its tail plug) mass moment: m·s_c (kg·m, + on the tail side). */
   private readonly moment: number
-  private readonly inertia: number
+  readonly inertia: number
   /** Impact speed of the last knock on the stone (for sound and spray). */
   knock = 0
 
