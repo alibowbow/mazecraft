@@ -53,10 +53,15 @@ const VIEW_GLSL = /* glsl */ `
     vec4 p = uProjectionInverse * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
     return p.xyz / p.w;
   }
-  vec3 viewAt(vec2 uv) { return viewAt(uv, texture2D(tDepth, uv).r); }
   float interleavedNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }`
 
-/** Scalable ambient obscurance on a disk of view-space radius uRadius. */
+/**
+ * Scalable ambient obscurance on a disk of view-space radius uRadius. Every
+ * position comes from one depth texel and that texel's own centre: sampling
+ * between texels snaps depth but not position, which shows as bands wherever
+ * the two drift apart. The taps turn through a 4×4 pattern that the blur's
+ * four-texel box removes exactly, so no noise is left to see.
+ */
 const AO_FRAGMENT = /* glsl */ `
   ${VIEW_GLSL}
   uniform mat4 uProjection;
@@ -65,32 +70,60 @@ const AO_FRAGMENT = /* glsl */ `
   uniform float uIntensity;
   uniform float uOrtho;
   varying vec2 vUv;
+  vec3 viewTexel(ivec2 texel) {
+    texel = clamp(texel, ivec2(0), textureSize(tDepth, 0) - 1);
+    return viewAt((vec2(texel) + 0.5) * uDepthTexel, texelFetch(tDepth, texel, 0).r);
+  }
   void main() {
-    float depth = texture2D(tDepth, vUv).r;
+    ivec2 cell = ivec2(gl_FragCoord.xy), size = textureSize(tDepth, 0), centre = clamp(cell * 2, ivec2(1), size - 2);
+    float depth = texelFetch(tDepth, centre, 0).r;
     if (depth >= 1.0) { gl_FragColor = vec4(1.0, 1e4, 0.0, 1.0); return; }
-    vec3 p = viewAt(vUv, depth);
+    vec3 p, r, l, u, d;
+    // Resolved depth can hang between two surfaces along their edge, where it
+    // belongs to neither; step off such a pixel onto the surface beside it.
+    float stray = 0.0;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      p = viewTexel(centre);
+      r = viewTexel(centre + ivec2(1, 0)) - p; l = p - viewTexel(centre - ivec2(1, 0));
+      u = viewTexel(centre + ivec2(0, 1)) - p; d = p - viewTexel(centre - ivec2(0, 1));
+      stray = max(min(abs(r.z), abs(l.z)), min(abs(u.z), abs(d.z))) / max(abs(r.x), 1e-5);
+      if (stray < 8.0) break;
+      centre = min(centre + 1, size - 2);
+    }
+    if (stray >= 8.0) { gl_FragColor = vec4(1.0, -p.z, 0.0, 1.0); return; }
     // Normal from the flatter of the one-sided differences on each axis, so
     // silhouettes don't bend the normals of what lies in front of them.
-    vec3 r = viewAt(vUv + vec2(uDepthTexel.x, 0.0)) - p, l = p - viewAt(vUv - vec2(uDepthTexel.x, 0.0));
-    vec3 u = viewAt(vUv + vec2(0.0, uDepthTexel.y)) - p, d = p - viewAt(vUv - vec2(0.0, uDepthTexel.y));
     vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
     float perspective = uOrtho > 0.5 ? 1.0 : 1.0 / max(1e-3, -p.z);
-    vec2 reach = vec2(uProjection[0][0], uProjection[1][1]) * 0.5 * uRadius * perspective;
-    float angle = interleavedNoise(gl_FragCoord.xy) * 6.2831853;
+    // Never finer than the texels it reads, nor so wide that taps thin out.
+    vec2 texels = 0.5 / uDepthTexel;
+    vec2 reach = vec2(uProjection[0][0], uProjection[1][1]) * uRadius * perspective * texels;
+    reach *= clamp(max(reach.x, reach.y), 4.0, 120.0) / max(max(reach.x, reach.y), 1e-3);
+    // The 16 turns of the pattern, neighbours far apart.
+    ivec2 tile = cell & 3;
+    float turn = float((tile.x * 5 + tile.y * 7 + (tile.x ^ tile.y) * 2) & 15);
+    float angle = turn * 0.3926991, start = fract(turn * 0.4375 + 0.03);
     float occlusion = 0.0;
     for (int i = 0; i < AO_SAMPLES; i++) {
-      float f = (float(i) + 0.5) / float(AO_SAMPLES);
+      float f = (float(i) + start) / float(AO_SAMPLES);
       float a = angle + float(i) * 2.3999632;
-      vec3 v = viewAt(vUv + vec2(cos(a), sin(a)) * sqrt(f) * reach) - p;
+      ivec2 tap = centre + ivec2(floor(vec2(cos(a), sin(a)) * sqrt(f) * reach + 0.5));
+      if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) continue;
+      vec3 v = viewTexel(tap) - p;
       float vv = dot(v, v);
       float falloff = max(0.0, 1.0 - vv / (uRadius * uRadius));
-      occlusion += falloff * max(0.0, dot(v, n) * inversesqrt(vv + 1e-6) - 0.08);
+      occlusion += falloff * falloff * max(0.0, dot(v, n) * inversesqrt(vv + 1e-6) - 0.1);
     }
     float ao = clamp(1.0 - uIntensity * occlusion / float(AO_SAMPLES), 0.0, 1.0);
     gl_FragColor = vec4(ao, -p.z, 0.0, 1.0);
   }`
 
-/** Depth-aware separable blur of the AO (r) guided by its view depth (g). */
+/**
+ * Depth-aware separable blur of the AO (r) guided by its view depth (g). The
+ * AO's taps repeat every four texels, so the nine taps are gathered into the
+ * four phases of that pattern and each phase counts the same, also beside an
+ * edge where half of the taps lie on another surface.
+ */
 const BLUR_FRAGMENT = /* glsl */ `
   uniform sampler2D tInput;
   uniform vec2 uStep;
@@ -99,15 +132,22 @@ const BLUR_FRAGMENT = /* glsl */ `
   void main() {
     vec2 centre = texture2D(tInput, vUv).rg;
     // Depth tolerance: fixed for an orthographic view, relative in perspective.
+    // The surface's own slope across the kernel is allowed for.
     float tolerance = uOrtho > 0.5 ? 0.06 : 0.02 * centre.g;
-    float sum = centre.r, total = 1.0;
+    float before = texture2D(tInput, vUv - uStep).g, after = texture2D(tInput, vUv + uStep).g;
+    float slope = abs(after - centre.g) < abs(centre.g - before) ? after - centre.g : centre.g - before;
+    slope = clamp(slope, -tolerance, tolerance);
+    vec4 sum = vec4(0.0), total = vec4(0.0);
     for (int i = -4; i <= 4; i++) {
-      if (i == 0) continue;
-      vec2 s = texture2D(tInput, vUv + uStep * float(i)).rg;
-      float w = exp(-float(i * i) / 10.0) * max(0.0, 1.0 - abs(s.g - centre.g) / tolerance);
-      sum += s.r * w; total += w;
+      vec2 s = i == 0 ? centre : texture2D(tInput, vUv + uStep * float(i)).rg;
+      int k = abs(i);
+      float w = k == 4 ? 0.25 : k == 0 ? 3.5 : 4.0 - float(k);
+      w *= max(0.0, 1.0 - abs(s.g - centre.g - slope * float(i)) / tolerance);
+      int phase = i & 3;
+      sum[phase] += s.r * w; total[phase] += w;
     }
-    gl_FragColor = vec4(sum / total, centre.g, 0.0, 1.0);
+    vec4 found = step(1e-3, total);
+    gl_FragColor = vec4(dot(sum / max(total, 1e-3), found) / dot(found, vec4(1.0)), centre.g, 0.0, 1.0);
   }`
 
 const LUMA = 'vec3(0.2126, 0.7152, 0.0722)'
@@ -192,7 +232,8 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
   // Joint bilateral upsample: the half-resolution AO texels that lie at this
   // pixel's depth count, so occlusion never bleeds across silhouettes.
   float occlusion(float z) {
-    vec2 p = vUv * uAoSize - 0.5;
+    // Each half-resolution texel was measured at the lower left of its four.
+    vec2 p = gl_FragCoord.xy * 0.5 - 0.25;
     vec2 f = fract(p);
     ivec2 base = ivec2(floor(p)), size = ivec2(uAoSize) - 1;
     float sum = 0.0, total = 0.0;
@@ -208,7 +249,11 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
     vec3 color = texture2D(tScene, vUv).rgb;
     #if AO_ENABLED
       float depth = texture2D(tDepth, vUv).r;
-      if (depth < 1.0) color *= mix(1.0, occlusion(-viewAt(vUv, depth).z), uAoStrength);
+      if (depth < 1.0) {
+        // Light that has bounced around a cavity takes on a little warmth.
+        float open = mix(1.0, occlusion(-viewAt(vUv, depth).z), uAoStrength);
+        color *= mix(vec3(open), vec3(1.0), vec3(0.06, 0.03, 0.0) * (1.0 - open));
+      }
     #endif
     color = color * uExposure + texture2D(tBloom, vUv).rgb * uBloomStrength;
     color = neutral(color);

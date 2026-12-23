@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { type Edge, type GardenLayout, type Lift, type Tipper, type Wheel } from './layout'
 import type { GardenState } from './simulation'
@@ -55,7 +56,7 @@ export function screwPocketGeometry(radius: number, pitch: number, incline: numb
 function merged(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const clean = list.map(geometry => {
     const result = geometry.index ? geometry.toNonIndexed() : geometry
-    for (const name of Object.keys(result.attributes)) if (name !== 'position' && name !== 'normal') result.deleteAttribute(name)
+    for (const name of Object.keys(result.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'aGrain') result.deleteAttribute(name)
     return result
   })
   const geometry = mergeGeometries(clean, false)!
@@ -63,18 +64,109 @@ function merged(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return geometry
 }
 
+/**
+ * Remember where each vertex sits in its own piece of timber, before the
+ * piece is put in place: (along the grain, two ways across it), and a number
+ * that sets the piece apart from its neighbours.
+ */
+function grained(geometry: THREE.BufferGeometry, seed: number, frame: (x: number, y: number, z: number) => [number, number, number]): THREE.BufferGeometry {
+  const position = geometry.getAttribute('position'), grain = new Float32Array(position.count * 4)
+  for (let i = 0; i < position.count; i++) grain.set([...frame(position.getX(i), position.getY(i), position.getZ(i)), seed], i * 4)
+  geometry.setAttribute('aGrain', new THREE.BufferAttribute(grain, 4))
+  return geometry
+}
+
+/** A sawn board with its edges eased; the grain runs along its longest side. */
+function board(sx: number, sy: number, sz: number, seed: number): THREE.BufferGeometry {
+  const geometry = new RoundedBoxGeometry(sx, sy, sz, 1, Math.min(sx, sy, sz) * 0.24)
+  return grained(geometry, seed, sx >= sy && sx >= sz ? (x, y, z) => [x, y, z] : sy >= sz ? (x, y, z) => [y, z, x] : (x, y, z) => [z, x, y])
+}
+
+/**
+ * Timber: growth rings cut through by the board's faces, long fibres and open
+ * pores along the grain, each board a shade of its own. Everything is
+ * band-limited, so a distant wheel is just quietly uneven.
+ */
+function createWoodMaterial(light: string, dark: string, rings: number, options: THREE.MeshPhysicalMaterialParameters): THREE.MeshPhysicalMaterial {
+  const material = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, ...options })
+  const uniforms = { uWoodLight: { value: new THREE.Color(light) }, uWoodDark: { value: new THREE.Color(dark) }, uWoodRings: { value: rings } }
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aGrain;\nvarying vec4 vGrain;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGrain = aGrain;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec4 vGrain;
+        uniform vec3 uWoodLight;
+        uniform vec3 uWoodDark;
+        uniform float uWoodRings;
+        float woodHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+        float woodNoise(vec3 p) {
+          vec3 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(woodHash(i), woodHash(i + vec3(1, 0, 0)), f.x), mix(woodHash(i + vec3(0, 1, 0)), woodHash(i + vec3(1, 1, 0)), f.x), f.y),
+            mix(mix(woodHash(i + vec3(0, 0, 1)), woodHash(i + vec3(1, 0, 1)), f.x), mix(woodHash(i + vec3(0, 1, 1)), woodHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float woodPixel = length(fwidth(vGrain.xyz));
+        float woodSeed = vGrain.w * 17.0;
+        // The heart of the tree lies somewhere beside the board.
+        vec2 pith = vec2(fract(vGrain.w * 7.13) - 0.5, 0.06 + 0.1 * fract(vGrain.w * 3.71));
+        float wander = woodNoise(vec3(vGrain.x * 2.1, vGrain.yz * 9.0) + woodSeed) - 0.5;
+        float growth = (length(vGrain.yz - pith) + wander * 0.012) * uWoodRings;
+        float ring = fract(growth), latewood = smoothstep(0.25, 0.92, ring) * (1.0 - smoothstep(0.92, 1.0, ring));
+        latewood = mix(latewood, 0.42, smoothstep(0.25, 0.7, woodPixel * uWoodRings));
+        float fibre = woodNoise(vec3(vGrain.x * 9.0, vGrain.yz * 330.0) + woodSeed);
+        fibre = mix(fibre, 0.5, smoothstep(0.3, 1.0, woodPixel * 330.0));
+        float pores = smoothstep(0.7, 0.9, woodNoise(vec3(vGrain.x * 26.0, vGrain.yz * 520.0) - woodSeed)) * (1.0 - smoothstep(0.3, 0.9, woodPixel * 520.0));
+        float weather = woodNoise(vec3(vGrain.x * 3.0, vGrain.yz * 22.0) + woodSeed * 1.7);
+        float woodTone = clamp(0.2 + latewood * 0.42 + (fibre - 0.5) * 0.38 + (weather - 0.5) * 0.35 + (fract(vGrain.w * 5.37) - 0.5) * 0.34, 0.0, 1.0);
+        diffuseColor.rgb *= mix(uWoodLight, uWoodDark, woodTone) * (1.0 - pores * 0.3);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (fibre - 0.5) * 0.16 - latewood * 0.08 + pores * 0.15, 0.05, 1.0);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          float relief = fibre * 0.00022 - pores * 0.0003 + latewood * 0.00012;
+          vec3 px = dFdx(vViewPosition), py = dFdy(vViewPosition);
+          vec3 r1 = cross(py, normal), r2 = cross(normal, px);
+          float determinant = dot(px, r1);
+          normal = normalize(abs(determinant) * normal - sign(determinant) * (dFdx(relief) * r1 + dFdy(relief) * r2) * -1.0);
+        }`)
+  }
+  material.customProgramCacheKey = () => 'garden-wood-v1'
+  return material
+}
+
 /** A post from the bed up to an axle, in the plan frame of a device. */
 function post(x: number, y: number, bottom: number, top: number, size = 0.07): THREE.BufferGeometry {
-  const geometry = new THREE.BoxGeometry(size, size, Math.max(0.02, top - bottom))
+  const geometry = new RoundedBoxGeometry(size, size, Math.max(0.02, top - bottom), 2, Math.min(size, Math.max(0.02, top - bottom)) * 0.2)
   geometry.translate(x, y, (bottom + top) / 2)
   return geometry
 }
 
 /** A beam between two points (for frames and legs). */
 function strut(a: THREE.Vector3, b: THREE.Vector3, size: number): THREE.BufferGeometry {
-  const geometry = new THREE.BoxGeometry(size, a.distanceTo(b), size)
+  const geometry = new RoundedBoxGeometry(size, a.distanceTo(b), size, 2, size * 0.22)
   geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()))
   geometry.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+  return geometry
+}
+
+/**
+ * A wooden ring about the y axis is joined from curved pieces: the grain
+ * follows it round, and changes at each joint.
+ */
+function felloe(ring: THREE.BufferGeometry, pieces: number, seed: number): THREE.BufferGeometry {
+  const geometry = ring.index ? ring.toNonIndexed() : ring
+  grained(geometry, seed, (x, y, z) => [Math.atan2(z, x), Math.hypot(x, z), y])
+  const grain = geometry.getAttribute('aGrain') as THREE.BufferAttribute
+  for (let i = 0; i < grain.count; i += 3) {
+    const [a, b, c] = [0, 1, 2].map(k => grain.getX(i + k)), wrap = Math.max(a, b, c) - Math.min(a, b, c) > Math.PI
+    const angles = [a, b, c].map(v => wrap && v < 0 ? v + Math.PI * 2 : v)
+    const piece = Math.floor(((angles[0] + angles[1] + angles[2]) / 3 / (Math.PI * 2) + 1) * pieces) % pieces
+    angles.forEach((v, k) => grain.setXYZW(i + k, v * grain.getY(i + k), grain.getY(i + k), grain.getZ(i + k), seed + piece * 0.41))
+  }
   return geometry
 }
 
@@ -111,14 +203,15 @@ export class GardenDevices {
   private readonly tippers: Part[] = []
   private readonly wheels: (Part & { spin: number; angle: number })[] = []
   private readonly norias: Noria[] = []
-  private readonly bucketWater = new THREE.MeshStandardMaterial({ color: 0x7fd6de, roughness: 0.08, transparent: true, opacity: 0.85 })
+  private readonly bucketWater = new THREE.MeshPhysicalMaterial({ color: 0x8fd3d8, roughness: 0.05, ior: 1.333, transparent: true, opacity: 0.62 })
   private readonly geometries: THREE.BufferGeometry[] = []
   /** Screw pockets by lift and fill (in tenths), built on first use. */
   private readonly pocketShapes = new Map<string, THREE.BufferGeometry>()
-  private readonly flightMaterial = new THREE.MeshPhysicalMaterial({ color: 0xa9784c, roughness: 0.45, clearcoat: 0.4, clearcoatRoughness: 0.25, side: THREE.DoubleSide })
+  /** Flights rolled from bronze sheet. */
+  private readonly flightMaterial = new THREE.MeshPhysicalMaterial({ color: 0xb29a7c, metalness: 1, roughness: 0.5, side: THREE.DoubleSide })
   private readonly potWater = new THREE.BoxGeometry(NORIA_POT.width - 0.04, NORIA_POT_DEPTH - 0.05, NORIA_POT.depth * 0.5)
-  private readonly bamboo = new THREE.MeshPhysicalMaterial({ color: 0xb49a55, roughness: 0.38, clearcoat: 0.7, clearcoatRoughness: 0.18, sheen: 0.3, sheenColor: new THREE.Color(0xfff0c8) })
-  private readonly teak = new THREE.MeshPhysicalMaterial({ color: 0x7e5334, roughness: 0.5, clearcoat: 0.45, clearcoatRoughness: 0.25 })
+  private readonly bamboo = createWoodMaterial('#cdb981', '#a08a4c', 14, { roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 })
+  private readonly teak = createWoodMaterial('#a88a68', '#684c35', 95, { roughness: 0.62 })
   private previousTime: number | null = null
   /** Set whenever a part moved, so the caller can refresh the shadows. */
   moved = false
@@ -171,7 +264,10 @@ export class GardenDevices {
       node.translate(x, 0, 0)
       return node
     })
-    this.mesh(merged([tube, inner, lip, cap, ...nodes]), this.bamboo, pivot, 'garden-tipper-tube')
+    const culm = (x: number, y: number, z: number): [number, number, number] => [x, Math.atan2(y, z) * 0.05, Math.hypot(y, z)]
+    // The closed end is a cut node: plain across, where the culm's fibres run along.
+    const cut = (x: number, y: number, z: number): [number, number, number] => [x, y * 0.3, z * 0.3]
+    this.mesh(merged([tube, inner, lip, cap, ...nodes].map((part, k) => grained(part, k > 3 ? 0.93 : 0.31, k === 3 ? cut : culm))), this.bamboo, pivot, 'garden-tipper-tube')
     // Brass axle through two ceramic posts standing on the bed.
     const span = TIPPER_RADIUS + 0.09
     const axle = new THREE.CylinderGeometry(0.016, 0.016, span * 2 + 0.1, 12)
@@ -203,13 +299,13 @@ export class GardenDevices {
         const shroud = new THREE.RingGeometry(r * 0.58, r, 48)
         shroud.rotateX(face * Math.PI / 2)
         shroud.translate(0, side * w / 2 + face * 0.009, 0)
-        wood.push(shroud)
+        wood.push(felloe(shroud, 6, side * 0.23))
       }
       const outer = new THREE.CylinderGeometry(r, r, 0.018, 48, 1, true)
       outer.translate(0, side * w / 2, 0)
-      wood.push(outer)
+      wood.push(felloe(outer, 6, side * 0.23))
       for (let k = 0; k < 3; k++) {
-        const spoke = new THREE.BoxGeometry(r * 1.2, 0.024, 0.03)
+        const spoke = board(r * 1.2, 0.024, 0.03, k * 0.37 + side * 0.11)
         spoke.rotateY(k / 3 * Math.PI)
         spoke.translate(0, side * w / 2, 0)
         wood.push(spoke)
@@ -218,7 +314,7 @@ export class GardenDevices {
     const paddles = wheel.overshot ? WHEEL_PADDLES + 2 : WHEEL_PADDLES
     for (let k = 0; k < paddles; k++) {
       const a = k / paddles * Math.PI * 2
-      const paddle = new THREE.BoxGeometry(0.022, w, r * 0.5)
+      const paddle = board(0.022, w, r * 0.5, k * 0.618)
       // Overshot wheels carry shallow buckets: paddles lean into the flow.
       paddle.rotateY(wheel.overshot ? 0.35 : 0)
       paddle.translate(0, 0, r * 0.74)
@@ -261,10 +357,10 @@ export class GardenDevices {
         const rim = new THREE.TorusGeometry(radius, 0.035, 8, 96)
         rim.rotateX(Math.PI / 2)
         rim.translate(0, face * w / 2, 0)
-        wood.push(rim)
+        wood.push(felloe(rim, 12, face * 0.31 + radius))
       }
       for (let k = 0; k < 8; k++) {
-        const spoke = new THREE.BoxGeometry(R * 2, 0.05, 0.06)
+        const spoke = board(R * 2, 0.05, 0.06, k * 0.29 + face * 0.17)
         spoke.rotateY(k / 8 * Math.PI)
         spoke.translate(0, face * w / 2, 0)
         wood.push(spoke)
@@ -278,7 +374,7 @@ export class GardenDevices {
     for (let k = 0; k < NORIA_BUCKETS; k++) {
       const a = (k + 0.5) / NORIA_BUCKETS * Math.PI * 2
       // Floats between the rims catch the sump's current.
-      const float = new THREE.BoxGeometry(0.02, w * 0.96, 0.18)
+      const float = board(0.02, w * 0.96, 0.18, k * 0.618)
       float.translate(0, 0, 0.09)
       wood.push(place(float, a, R))
     }
@@ -292,7 +388,7 @@ export class GardenDevices {
         [0, mid, -pd / 2, pw + 0.02, depth, 0.025], [-pw / 2, mid, 0, 0.025, depth, pd], [pw / 2, mid, 0, 0.025, depth, pd],
         [0, side * inner, 0, pw + 0.02, 0.025, pd], [0, side * (inner + depth), 0, pw + 0.02, 0.025, pd],
       ] as const) {
-        const plank = new THREE.BoxGeometry(sx, sy, sz)
+        const plank = board(sx, sy, sz, k * 0.618 + dx * 3 + y)
         plank.translate(dx, y, dz)
         wood.push(place(plank, a, NORIA_POT_RADIUS(R)))
       }
@@ -346,16 +442,21 @@ export class GardenDevices {
     this.mesh(merged([trough, inner]), this.ceramic, group, 'garden-screw-trough')
     // Helical flights: a ribbon from the shaft to the rim, one turn per pitch.
     const turns = L / SCREW_PITCH, steps = Math.ceil(turns * 40)
-    const positions: number[] = [], index: number[] = []
+    const positions: number[] = [], normals: number[] = [], index: number[] = []
     for (let k = 0; k <= steps; k++) {
       const x = k / steps * L, a = k / steps * turns * Math.PI * 2
-      for (const r of [R * 0.2, R * 0.96]) positions.push(x, Math.cos(a) * r, Math.sin(a) * r)
-      if (k < steps) { const b = k * 2; index.push(b, b + 2, b + 1, b + 1, b + 2, b + 3) }
+      for (const r of [R * 0.2, R * 0.96]) {
+        // The helicoid's own normal: steep by the shaft, flatter at the rim.
+        const rise = SCREW_PITCH / (Math.PI * 2 * r), n = Math.hypot(1, rise)
+        positions.push(x, Math.cos(a) * r, Math.sin(a) * r)
+        normals.push(1 / n, Math.sin(a) * rise / n, -Math.cos(a) * rise / n)
+      }
+      if (k < steps) { const b = k * 2; index.push(b, b + 1, b + 2, b + 1, b + 3, b + 2) }
     }
     const flight = new THREE.BufferGeometry()
     flight.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    flight.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
     flight.setIndex(index)
-    flight.computeVertexNormals()
     const flightMesh = this.mesh(flight, this.flightMaterial, pivot, 'garden-screw-flights')
     flightMesh.castShadow = true
     const shaft = new THREE.CylinderGeometry(R * 0.2, R * 0.2, L + 0.3, 20)
@@ -364,9 +465,9 @@ export class GardenDevices {
     this.mesh(shaft, this.brass, pivot, 'garden-screw-shaft')
     // Bearings at both ends and a gear motor above the upper one.
     const frame: THREE.BufferGeometry[] = []
-    const lower = new THREE.BoxGeometry(0.16, 0.5, 0.12); lower.translate(-0.12, 0, -R * 0.4); frame.push(lower)
-    const upper = new THREE.BoxGeometry(0.16, 0.6, 0.14); upper.translate(L + 0.14, 0, 0); frame.push(upper)
-    const motor = new THREE.BoxGeometry(0.34, 0.3, 0.26); motor.translate(L + 0.3, 0, 0.22); frame.push(motor)
+    const lower = new RoundedBoxGeometry(0.16, 0.5, 0.12, 3, 0.035); lower.translate(-0.12, 0, -R * 0.4); frame.push(lower)
+    const upper = new RoundedBoxGeometry(0.16, 0.6, 0.14, 3, 0.04); upper.translate(L + 0.14, 0, 0); frame.push(upper)
+    const motor = new RoundedBoxGeometry(0.34, 0.3, 0.26, 4, 0.08); motor.translate(L + 0.3, 0, 0.22); frame.push(motor)
     this.mesh(merged(frame), this.ceramic, group, 'garden-screw-bearings')
     const gear = new THREE.CylinderGeometry(0.16, 0.16, 0.05, 24)
     gear.rotateZ(-Math.PI / 2); gear.translate(L + 0.2, 0, 0)
