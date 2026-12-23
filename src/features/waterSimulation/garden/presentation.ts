@@ -1,9 +1,8 @@
 import * as THREE from 'three'
 import { SurfaceTrackball } from '../freeSurface/camera3d'
-import { StudioShadows } from '../freeSurface/studioLighting'
 import type { BasinSnapshot } from '../freeSurface/basinSimulation'
 import type { WaterAppearance } from '../freeSurface/appearance'
-import { DEFAULT_WATER_LOOK, normalizeWaterLook, WATER_LIGHTS, type WaterLook, type WaterTheme } from '../freeSurface/lookdev'
+import { DEFAULT_WATER_LOOK, normalizeWaterLook, type WaterLight, type WaterLook, type WaterTheme } from '../freeSurface/lookdev'
 import type { GardenKey } from './index'
 import { gardenLayout, type GardenLayout } from './layout'
 import { FAR, gardenField } from './flowField'
@@ -12,7 +11,10 @@ import { sceneColorFor } from './post'
 import { CinematicDirector } from './cinematic'
 import { GardenFloaters } from './floaters3d'
 import type { Listener } from './sound'
-import { createCeramicMaterial, createGardenUniforms, createWallDepthMaterial, createWaterMaterial, type GardenUniforms } from './materials'
+import { createCeramicMaterial, createGardenUniforms, createGlazeUniforms, createWallDepthMaterial, createWaterMaterial, type GardenUniforms } from './materials'
+import { shoreField } from './shore'
+import { buildBedSurface, buildWaterSurface } from './surfaceMesh'
+import { GardenShadows } from './shadows'
 import { GardenFalls } from './falls'
 import { GardenPlants, PLANT_HEIGHT } from './plants'
 import { flowerSpots, GardenLandscape, gardenTerrain, type Terrain } from './landscape'
@@ -20,25 +22,46 @@ import { GardenDevices } from './devices'
 import { GardenChannels } from './channels'
 import { createGardenSky } from './environment'
 import { PROFILE_SAMPLES, transportEdges, type GardenSnapshot } from './simulation'
-import { NO_WATER, surfacePlan, type SurfacePlan } from './physics/surface'
+import { NO_WATER, surfacePlan } from './physics/surface'
 import { resample } from './geometry'
 
-interface Glaze { glaze: string; bed: string; roughness: number; clearcoat: number; clearcoatRoughness: number; sheen: number }
-
-/** Glaze recipes per collection colour: real ceramic tones, not flat plastic. */
-export const GARDEN_GLAZES: Record<WaterTheme, Glaze> = {
-  porcelain: { glaze: '#f4f2ee', bed: '#eef6f5', roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.012, sheen: 0 },
-  glacier: { glaze: '#a9d0e2', bed: '#e3f1f6', roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.03, sheen: 0.15 },
-  terrace: { glaze: '#c6724e', bed: '#e8c3a6', roughness: 0.62, clearcoat: 0.12, clearcoatRoughness: 0.4, sheen: 0.35 },
-  sage: { glaze: '#98c2a3', bed: '#e7f1e8', roughness: 0.26, clearcoat: 1, clearcoatRoughness: 0.05, sheen: 0.2 },
-  basalt: { glaze: '#34528f', bed: '#dde5f2', roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 0.12 },
+interface Glaze {
+  /** Body colour of walls and spouts, and the tint the glaze takes where it pools. */
+  glaze: string; pool: string
+  bed: string
+  /** Waterline mosaic: main tile, its deep and light neighbours. */
+  accent: [main: string, deep: string, light: string]
+  roughness: number; clearcoat: number; clearcoatRoughness: number; sheen: number
 }
 
-const LIGHTING = {
-  daylight: { background: '#efe5d6', ground: '#d9c3a3', intensity: 4.2, sky: 1.0, warmth: 0.2, exposure: 1.0 },
-  golden: { background: '#f0dcc4', ground: '#d8bc97', intensity: 3.8, sky: 0.95, warmth: 0.85, exposure: 1.02 },
-  studio: { background: '#ebe8e3', ground: '#d6cec2', intensity: 3.2, sky: 1.15, warmth: 0.0, exposure: 1.0 },
-} as const
+/** Glaze recipes per collection colour: real ceramic tones, not flat plastic, each with one accent. */
+export const GARDEN_GLAZES: Record<WaterTheme, Glaze> = {
+  porcelain: { glaze: '#f3f0ea', pool: '#dbe7ea', bed: '#eef5f3', accent: ['#24539c', '#163872', '#7da4d2'], roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, sheen: 0 },
+  glacier: { glaze: '#b4d2df', pool: '#a9cfe2', bed: '#e6f1f4', accent: ['#2b7f9f', '#1f6684', '#9fcbd9'], roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 0.1 },
+  terrace: { glaze: '#c4775a', pool: '#c98b73', bed: '#ecd3bd', accent: ['#2a9496', '#1d777c', '#c4ceb0'], roughness: 0.58, clearcoat: 0.22, clearcoatRoughness: 0.32, sheen: 0.3 },
+  sage: { glaze: '#a3bfa4', pool: '#8fb69c', bed: '#e8f0e6', accent: ['#3d7d65', '#2c6652', '#c3cba4'], roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.06, sheen: 0.15 },
+  basalt: { glaze: '#3f5c94', pool: '#4b63a8', bed: '#dfe6ef', accent: ['#d9a441', '#a8742a', '#f2e4c0'], roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.05, sheen: 0.1 },
+}
+
+interface Mood {
+  /** Page colour around the garden, and its ground. */
+  background: string; ground: string
+  /** Towards the sun (z up), its colour and strength, and how much it softens shadows per metre. */
+  sun: readonly [number, number, number]; color: string; intensity: number; softness: number
+  /** Strength of the sky's light, its warmth (0 cool – 1 golden) and how much cloud it holds. */
+  sky: number; warmth: number; haze: number
+  exposure: number
+}
+
+/** Three times of day, not three filters: each has its own sun, sky and shadow. */
+const LIGHTING: Record<WaterLight, Mood> = {
+  // Late morning: a warm key from the left rakes the faces towards the viewer; shade is open and cool.
+  daylight: { background: '#efe5d6', ground: '#d9c3a3', sun: [-0.66, -0.34, 0.8], color: '#fff0d8', intensity: 2.7, softness: 0.05, sky: 0.8, warmth: 0.18, haze: 0.5, exposure: 1.0 },
+  // The last hour: low amber sun, long shadows filled by a blue sky.
+  golden: { background: '#f0dcc4', ground: '#d8bc97', sun: [-0.72, -0.5, 0.44], color: '#ffc98a', intensity: 3.3, softness: 0.045, sky: 0.62, warmth: 0.9, haze: 0.7, exposure: 1.02 },
+  // An overcast north window: broad neutral light, shadows that barely have an edge.
+  studio: { background: '#ebe8e3', ground: '#d6cec2', sun: [-0.5, -0.24, 0.9], color: '#f7f8ff', intensity: 1.7, softness: 0.15, sky: 0.62, warmth: 0.0, haze: 1.0, exposure: 0.95 },
+}
 
 /**
  * An authored water garden: glazed ceramic labyrinth basins, pools at their
@@ -78,8 +101,8 @@ export class GardenPresentation3D {
   private readonly channels: GardenChannels
   private shadowFrame = 0
   private readonly sun = new THREE.DirectionalLight(0xfff4e2, 3)
-  private readonly sky = new THREE.HemisphereLight(0xdfeeff, 0xd9c6a8, 0.0)
-  private readonly shadows = new StudioShadows()
+  private readonly shadows = new GardenShadows()
+  private readonly glaze = createGlazeUniforms()
   private readonly center: THREE.Vector3
   private readonly extent: THREE.Vector3
   /** The overview frames the whole island: its middle and size in the default view's plane. */
@@ -110,8 +133,8 @@ export class GardenPresentation3D {
   constructor(id: GardenKey, private readonly renderer: THREE.WebGLRenderer) {
     const layout = this.layout = gardenLayout(id)
     this.scene.name = `water-garden-${id}`
-    this.uniforms = createGardenUniforms(gardenField(layout))
-    layout.pools.forEach((pool, i) => { this.uniforms.uFloors.value[i] = pool.floor })
+    const shore = shoreField(layout)
+    this.uniforms = createGardenUniforms(gardenField(layout), shore)
     const { bounds } = layout
     this.center = new THREE.Vector3((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, layout.height * 0.35)
     this.extent = new THREE.Vector3(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, layout.height)
@@ -140,9 +163,9 @@ export class GardenPresentation3D {
     const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(new SurfaceTrackball().orientation)
     this.director = new CinematicDirector(this.center, this.extent, Math.atan2(facing.y, facing.x), sights)
 
-    this.wallMaterial = createCeramicMaterial(this.uniforms, 'wall')
-    this.bedMaterial = createCeramicMaterial(this.uniforms, 'bed')
-    this.trimMaterial = createCeramicMaterial(this.uniforms, 'trim')
+    this.wallMaterial = createCeramicMaterial(this.uniforms, 'wall', this.glaze)
+    this.bedMaterial = createCeramicMaterial(this.uniforms, 'bed', this.glaze)
+    this.trimMaterial = createCeramicMaterial(this.uniforms, 'trim', this.glaze)
     this.waterMaterial = createWaterMaterial(this.uniforms)
     this.terrain = gardenTerrain(layout)
     this.landscape = new GardenLandscape(layout, this.terrain)
@@ -166,7 +189,7 @@ export class GardenPresentation3D {
     // water actually runs over.
     solids.beds.dispose()
     const surface = surfacePlan(layout)
-    mesh(buildBedSurface(surface), this.bedMaterial, 'garden-glazed-beds', false)
+    mesh(buildBedSurface(layout, surface, shore), this.bedMaterial, 'garden-glazed-beds', false)
     const { grid: sg } = surface
     this.surfaceData = new Uint16Array(sg.width * sg.height * 4)
     this.surfaceTexture = new THREE.DataTexture(this.surfaceData, sg.width, sg.height, THREE.RGBAFormat, THREE.HalfFloatType)
@@ -186,7 +209,7 @@ export class GardenPresentation3D {
     this.uniforms.uOwner.value = owner
     mesh(solids.trim, this.trimMaterial, 'garden-spouts-and-tower')
     if (solids.planterSoil) mesh(solids.planterSoil, this.soilMaterial, 'garden-planter-soil', false)
-    const brass = new THREE.MeshPhysicalMaterial({ color: 0xc08a4e, metalness: 1, roughness: 0.28, clearcoat: 0.3, envMapIntensity: 1.2 })
+    const brass = new THREE.MeshPhysicalMaterial({ color: 0xd4b780, metalness: 1, roughness: 0.34, envMapIntensity: 1.1 })
     const opening = new THREE.MeshBasicMaterial({ color: 0x0b1416, side: THREE.DoubleSide })
     this.materials.push(brass, opening)
     mesh(solids.brass, brass, 'garden-brass-pipe-and-drains')
@@ -195,8 +218,7 @@ export class GardenPresentation3D {
     this.materials.push(bowl)
     mesh(solids.bowl, bowl, 'garden-source-bowl-water', false)
     // The water sheet shares the bed's height field and rides above it.
-    const water = mesh(buildBedSurface(surface), this.waterMaterial, 'garden-pool-water', false)
-    water.receiveShadow = false
+    const water = mesh(buildWaterSurface(layout, surface, shore), this.waterMaterial, 'garden-pool-water', false)
     water.frustumCulled = false
     water.renderOrder = 2
 
@@ -227,7 +249,7 @@ export class GardenPresentation3D {
     this.sun.shadow.bias = -0.00025
     this.sun.shadow.normalBias = 0.03
     this.sun.shadow.autoUpdate = false
-    this.scene.add(this.sun, this.sun.target, this.sky)
+    this.scene.add(this.sun, this.sun.target)
     this.shadows.apply(this.scene)
     this.setLook(this.look)
     this.updateView(1, 1, 1, 0, 0, new SurfaceTrackball().orientation)
@@ -270,31 +292,36 @@ export class GardenPresentation3D {
       material.clearcoatRoughness = glaze.clearcoatRoughness
       material.sheen = glaze.sheen
     }
+    const [main, deep, light] = glaze.accent
+    this.glaze.uAccent.value.set(main); this.glaze.uAccentDeep.value.set(deep); this.glaze.uAccentLight.value.set(light)
+    // The glaze's own tint where it runs thick, relative to its body colour.
+    const body = new THREE.Color(glaze.glaze), pooled = new THREE.Color(glaze.pool)
+    this.glaze.uGlazePool.value.setRGB(pooled.r / body.r, pooled.g / body.g, pooled.b / body.b)
     this.bedMaterial.color.set(glaze.bed)
     this.bedMaterial.roughness = Math.min(0.7, glaze.roughness + 0.08)
     this.bedMaterial.clearcoat = glaze.clearcoat * 0.55
     this.uniforms.uWallScale.value = 1 + Math.max(0, this.look.wallHeight - 1) * 0.8
-    const light = WATER_LIGHTS[this.look.light], mood = LIGHTING[this.look.light]
-    const direction = new THREE.Vector3(...light.direction).normalize()
-    this.sun.color.set(light.color)
+    const mood = LIGHTING[this.look.light]
+    const direction = new THREE.Vector3(...mood.sun).normalize()
+    this.sun.color.set(mood.color)
     this.sun.intensity = mood.intensity
     this.sun.position.copy(this.center).addScaledVector(direction, 30)
     this.sun.target.position.copy(this.center)
     this.sun.target.updateMatrixWorld()
-    this.sky.color.set(light.sky); this.sky.groundColor.set(mood.ground)
     this.uniforms.uSunDirection.value.copy(direction)
     this.exposure = mood.exposure
+    this.falls.setLight(new THREE.Color(mood.color).lerp(new THREE.Color(0xffffff), 0.5).multiplyScalar(0.95))
     this.applyBackdrop()
     this.scene.environmentIntensity = mood.sky
     const key = this.look.light
     if (key !== this.lightKey) {
       this.lightKey = key
       this.environment?.dispose()
-      this.environment = createGardenSky(this.renderer, { sun: [direction.x, direction.y, direction.z], sunColor: new THREE.Color(light.color), warmth: mood.warmth })
+      this.environment = createGardenSky(this.renderer, { sun: [direction.x, direction.y, direction.z], sunColor: new THREE.Color(mood.color), warmth: mood.warmth, haze: mood.haze })
       this.scene.environment = this.environment.texture
     }
     this.fitShadow()
-    this.shadows.update(this.sun)
+    this.shadows.update(this.sun, mood.softness)
     this.sun.shadow.needsUpdate = true
     this.renderer.shadowMap.needsUpdate = true
   }
@@ -344,14 +371,13 @@ export class GardenPresentation3D {
       water.attenuationDistance = 2.2 + (1 - opacity) * 3
     } else if (appearance.profile === 'aqua') {
       water.attenuationColor.set('#23bccb')
-      water.attenuationDistance = 0.36 + (1 - opacity) * 0.8
+      water.attenuationDistance = 0.5 + (1 - opacity) * 1.1
     } else {
       water.attenuationColor.set(appearance.color).lerp(new THREE.Color(0xffffff), 0.18)
       water.attenuationDistance = 0.3 + (1 - opacity) * 1.1
     }
-    // Thin sheets transmit most light: a pale version of the pool colour.
-    this.falls.setTint(water.attenuationColor.clone().lerp(new THREE.Color(0xffffff), 0.55))
-    this.channels.setTint(water.attenuationColor.clone().lerp(new THREE.Color(0xffffff), 0.4))
+    this.falls.setTint(water.attenuationColor, water.attenuationDistance)
+    this.channels.setTint(water.attenuationColor, water.attenuationDistance)
   }
 
   setInflow(enabled: boolean): void {
@@ -367,20 +393,6 @@ export class GardenPresentation3D {
       for (let k = 0; k < source.length; k++) data[k] = THREE.DataUtils.toHalfFloat(source[k])
       this.surfaceTexture.needsUpdate = true
     }
-    const levels = this.uniforms.uLevels.value, flow = this.uniforms.uPoolFlow.value, fronts = this.uniforms.uFront.value
-    this.layout.pools.forEach((pool, i) => {
-      levels[i] = state.levels[i]
-      fronts[i] = state.fronts[i] >= FAR ? 1e5 : state.fronts[i]
-      const depth = Math.max(0.05, state.levels[i] - pool.floor)
-      // Mean channel speed: through-flow over a typical channel section.
-      flow[i] = THREE.MathUtils.clamp(state.throughflow[i] / (0.8 * depth) * 1.6, 0, 0.9)
-    })
-    // One eased current for the whole garden: the route field already calms
-    // side bays, and ripples keep one speed across every step.
-    let sum = 0, wet = 0
-    this.layout.pools.forEach((_, i) => { if (state.fronts[i] >= 0) { sum += flow[i]; wet++ } })
-    const mean = wet ? sum / wet : 0
-    this.uniforms.uFlowMean.value += (mean - this.uniforms.uFlowMean.value) * 0.05
     this.uniforms.uGardenTime.value = state.time
     this.trackWater(state)
     this.falls.update(state, this.inflow)
@@ -585,81 +597,10 @@ export class GardenPresentation3D {
     this.landscape.dispose(); this.falls.dispose(); this.plants.dispose(); this.floaters.dispose(); this.devices.dispose(); this.channels.dispose()
     for (const geometry of this.geometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
-    for (const uniform of [this.uniforms.uGardenField, this.uniforms.uGardenEntry, this.uniforms.uRipplesA, this.uniforms.uRipplesB, this.uniforms.uOwner]) uniform.value.dispose()
+    for (const uniform of [this.uniforms.uGardenField, this.uniforms.uShore, this.uniforms.uFoam, this.uniforms.uRipplesA, this.uniforms.uRipplesB, this.uniforms.uOwner]) uniform.value.dispose()
     this.surfaceTexture.dispose()
     this.environment?.dispose()
     this.sun.shadow.dispose()
     this.scene.clear()
   }
-}
-
-/**
- * The glazed beds as one height field per vessel, taken from the physics
- * plan: a vertex at every texel corner, carried on under the walls.
- */
-export function buildBedSurface(plan: SurfacePlan): THREE.BufferGeometry {
-  const { grid, texelVessel, bed } = plan
-  const { width, height, x0, y0, cell } = grid
-  const positions: number[] = [], index: number[] = [], own: number[] = [], owners: number[] = []
-  const vessels = new Set<number>()
-  for (const v of texelVessel) if (v >= 0) vessels.add(v)
-  for (const vessel of vessels) {
-    const include = new Uint8Array(width * height)
-    for (let t = 0; t < include.length; t++) if (texelVessel[t] === vessel) include[t] = 2
-    // The beds run on 0.3 m under the walls, whatever the texel size.
-    for (let ring = 0; ring < Math.round(0.3 / cell); ring++) {
-      const current = include.slice()
-      for (let j = 1; j < height - 1; j++) for (let i = 1; i < width - 1; i++) {
-        const t = j * width + i
-        if (current[t] || texelVessel[t] >= 0) continue
-        if (current[t - 1] || current[t + 1] || current[t - width] || current[t + width]) include[t] = 1
-      }
-    }
-    const corner = new Map<number, number>()
-    // A corner with no bed around it has no height: -1 (its quads are left out;
-    // dropping it to the ground hung sheets of water below the basin).
-    const vertex = (ci: number, cj: number) => {
-      const key = cj * (width + 1) + ci
-      let id = corner.get(key)
-      if (id !== undefined) return id
-      // The corner height averages the texels around it, preferring the
-      // vessel's own over those under its walls.
-      let sum = 0, n = 0, ownSum = 0, ownN = 0, mask = 0
-      ;[[-1, -1], [0, -1], [-1, 0], [0, 0]].forEach(([di, dj], k) => {
-        const i = ci + di, j = cj + dj
-        if (i < 0 || j < 0 || i >= width || j >= height) return
-        const t = j * width + i
-        if (!include[t] || bed[t] <= NO_WATER + 1) return
-        sum += bed[t]; n++
-        if (include[t] === 2) { ownSum += bed[t]; ownN++; mask |= 1 << k }
-      })
-      if (!n) { corner.set(key, -1); return -1 }
-      id = positions.length / 3
-      positions.push(x0 + ci * cell, y0 + cj * cell, ownN ? ownSum / ownN : sum / n)
-      // Which of the four texels are this vessel's own (the water reads
-      // only those), and the vessel (+1) for clipping under shared walls.
-      own.push(mask); owners.push(vessel + 1)
-      corner.set(key, id)
-      return id
-    }
-    for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
-      if (!include[j * width + i]) continue
-      const a = vertex(i, j), b = vertex(i + 1, j), c = vertex(i + 1, j + 1), d = vertex(i, j + 1)
-      if (a < 0 || b < 0 || c < 0 || d < 0) continue
-      // Under a wall the carried-on bed may average a spout with the pool far
-      // below it: never hang a steep sheet off the edge there.
-      if (include[j * width + i] === 1) {
-        const zs = [a, b, c, d].map(v => positions[v * 3 + 2])
-        if (Math.max(...zs) - Math.min(...zs) > 0.2) continue
-      }
-      index.push(a, b, c, a, c, d)
-    }
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('aOwn', new THREE.Float32BufferAttribute(own, 1))
-  geometry.setAttribute('aVessel', new THREE.Float32BufferAttribute(owners, 1))
-  geometry.setIndex(index)
-  geometry.computeVertexNormals()
-  return geometry
 }

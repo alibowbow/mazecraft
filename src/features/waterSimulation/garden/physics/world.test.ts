@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { circle, type GardenDesign, type Vec2 } from '../designs'
+import { circle, type GardenDesign } from '../designs'
 import { compileGarden } from '../layout'
+import type { Vec2 } from '../polygon'
 import { PhysicsWorld, TICK } from './world'
 
 /**
