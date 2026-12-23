@@ -121,7 +121,25 @@ export interface SourceSpec {
   round?: boolean
 }
 
+/** Planting and garden furniture, placed on the terrain (lotus: on the water). */
 export type PlantKind = 'olive' | 'rosemary' | 'fern' | 'stones'
+  | 'pine' | 'maple' | 'cypress' | 'grass' | 'flowers' | 'lotus' | 'lantern'
+
+/**
+ * The island a garden stands on. Its lawn lies at z = 0 and climbs to the
+ * raised basins, so they read as pools set into a hillside. Whatever is left
+ * out is grown from the basins themselves (crafted gardens give nothing).
+ */
+export interface LandscapeSpec {
+  /** Closed outline of the island; default: a soft hull around the course. */
+  island?: Ring
+  /** How steeply the ground falls away from raised basins (rise per metre); false keeps it flat. */
+  hill?: number | false
+  mounds?: { at: Vec2; radius: number; height: number }[]
+  patches?: { kind: 'gravel' | 'moss' | 'paving' | 'flowers'; outline: Ring }[]
+  /** Stepping-stone paths. */
+  paths?: Vec2[][]
+}
 
 export interface GardenDesign {
   /** A preset id, or the key a crafted garden is registered under. */
@@ -129,6 +147,7 @@ export interface GardenDesign {
   vessels: VesselSpec[]
   source: SourceSpec
   plants: { kind: PlantKind; at: Vec2; scale: number; z?: number }[]
+  landscape?: LandscapeSpec
 }
 
 // ---------------------------------------------------------------------------
