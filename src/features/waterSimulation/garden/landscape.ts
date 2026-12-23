@@ -125,13 +125,13 @@ function disc([x, y]: Vec2, radius: number): Shape2 {
   return polygon(Array.from({ length: 28 }, (_, i) => [x + Math.cos(i / 14 * Math.PI) * radius, y + Math.sin(i / 14 * Math.PI) * radius] as Vec2))
 }
 
-/** Plan of a channel or pipe: repeated points (vertical runs) dropped. */
+/** Coarse plan of a channel or pipe; vertical runs collapse to a point. */
 function planPath(path: readonly (readonly [number, number, number])[]): Vec2[] {
   const result: Vec2[] = []
-  for (const [x, y] of path) {
+  path.forEach(([x, y], i) => {
     const last = result[result.length - 1]
-    if (!last || Math.hypot(x - last[0], y - last[1]) > 1e-3) result.push([x, y])
-  }
+    if (!last || Math.hypot(x - last[0], y - last[1]) > (i === path.length - 1 ? 1e-3 : 0.25)) result.push([x, y])
+  })
   return result
 }
 
@@ -147,7 +147,8 @@ function stands(layout: GardenLayout, margin: number, slope: number): Shape2[] {
   for (const vessel of layout.vessels) {
     // Tall basins need more ground for their hillside.
     const room = margin + (slope > 0 ? Math.min(1.5, 0.5 * Math.max(0, hillTop(vessel))) * Math.min(1, margin) : 0)
-    for (const region of vessel.footprint) parts.push(offset(polygon(region.outer), room))
+    // Coarse outlines will do under so wide a margin, and offset far faster.
+    for (const region of vessel.footprint) parts.push(offset(polygon(region.outer.length > 40 ? resampleRing(region.outer, 0.3) : region.outer), room))
   }
   for (const edge of layout.edges) if (edge.path) {
     const points = planPath(edge.path)
@@ -172,12 +173,13 @@ function islandOutline(layout: GardenLayout, slope: number): Ring {
   for (const plant of layout.design.plants) if (plant.kind !== 'lotus') parts.push(disc(plant.at, 0.5 + 0.35 * plant.scale))
   const raw = union(...parts)
   // Fill the bays, then shave off anything thin: one simple, soft shape.
-  let shape = raw
+  const coarse = polygon(...regions(raw).map(region => resampleRing(region.outer, 0.35)))
+  let shape = coarse
   for (const fill of [3, 5, 8, 14]) {
-    shape = offset(offset(raw, fill), -fill)
+    shape = offset(offset(coarse, fill), -fill)
     if (regions(shape).length === 1) break
   }
-  shape = offset(offset(shape, -1.4), 1.4)
+  shape = offset(offset(polygon(resampleRing(largest(shape), 0.35)), -1.4), 1.4)
   const soft = smoothRing(largest(union(shape, ...least)), 0.2, 1.0)
   const kept = offset(offset(union(polygon(soft), ...stands(layout, 0.8, 0)), 2.2), -2.2)
   return smoothRing(largest(kept), 0.12, 0.5)
@@ -466,7 +468,7 @@ function passWorld(shader: Shader, uniforms: Record<string, THREE.IUniform>): vo
 /** The top of the island: turf, thinner on banks, and the authored patches. */
 function createLawnMaterial(uniforms: GroundUniforms): THREE.MeshStandardMaterial {
   // An open sheet: the hill itself has to shade the lawn behind it.
-  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0, envMapIntensity: 0.55, shadowSide: THREE.DoubleSide })
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0, envMapIntensity: 0.75, shadowSide: THREE.DoubleSide })
   material.onBeforeCompile = shader => {
     passWorld(shader, uniforms)
     shader.vertexShader = shader.vertexShader
@@ -578,7 +580,7 @@ function createSlabMaterial(uniforms: GroundUniforms): THREE.MeshStandardMateria
 
 /** Tufts take the colour of the turf they grow from, dark at the root. */
 function createTuftMaterial(uniforms: GroundUniforms): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.55 })
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.75 })
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader
