@@ -1,12 +1,12 @@
-import { DRY, G, MANNING, OVERFALL } from './shallowWater'
+import { DRY, G, MANNING, OVERFALL, VISCOSITY, inverseCubeRoot } from './shallowWater'
 
 type Point = readonly [number, number, number]
 
 /**
  * One-dimensional open-channel flow (Saint-Venant, staggered) along the bed
- * of a chute or trough: gravity down the bed slope, Manning friction, and a
- * free overfall at the open end. Water enters at any point along it and
- * leaves over the end as a jet.
+ * of a chute or trough: momentum advection and gravity down the bed slope as
+ * in the basins, Manning friction, and a free overfall at the open end.
+ * Water enters at any point along it and leaves over the end as a jet.
  */
 export class OpenChannel {
   readonly n: number
@@ -72,8 +72,13 @@ export class OpenChannel {
     return best
   }
 
-  add(cell: number, volume: number): void {
-    if (volume > 0) this.h[cell] += volume / (this.ds * this.width)
+  /** Pour water into a cell; it brings `speed` along the channel (none if it falls from above). */
+  add(cell: number, volume: number, speed = 0): void {
+    if (volume <= 0) return
+    const { h, u, n } = this, added = volume / (this.ds * this.width)
+    h[cell] += added
+    if (cell > 0) u[cell] += (speed - u[cell]) * added / (h[cell] + h[cell - 1])
+    if (cell < n - 1) u[cell + 1] += (speed - u[cell + 1]) * added / (h[cell] + h[cell + 1])
   }
 
   /** Discharge (m³/s) through cell k's upstream face. */
@@ -83,22 +88,32 @@ export class OpenChannel {
 
   step(dt: number): void {
     const { n, ds, width, bed, h, u, flux } = this
-    const friction = dt * G * MANNING * MANNING
-    const maxVelocity = 0.45 * ds / dt
     flux[0] = 0; u[0] = 0
+    const rough = dt * G * MANNING * MANNING, viscous = 3 * VISCOSITY * dt
+    const maxVelocity = 0.45 * ds / dt
+    // Velocity and discharge of the face before, as they were in the last step.
+    let before = 0, arriving = 0
     for (let k = 1; k < n; k++) {
-      const a = k - 1, b = k
+      const a = k - 1, b = k, old = u[k], through = flux[k]
       const brink = Math.max(bed[a], bed[b])
       const etaA = bed[a] + h[a], etaB = bed[b] + h[b]
-      flux[k] = 0
-      if (etaA - brink <= DRY && etaB - brink <= DRY) { u[k] = 0; continue }
-      const sA = Math.max(etaA, brink), sB = Math.max(etaB, brink)
-      let velocity = u[k] - G * dt * (sB - sA) / ds
-      const depth = velocity >= 0 ? sA - brink : sB - brink
-      if (depth <= DRY) { u[k] = 0; continue }
-      velocity /= 1 + friction * Math.abs(velocity) / (depth * Math.cbrt(depth))
-      const limit = Math.min(maxVelocity, 6 * Math.sqrt(G * depth))
-      if (velocity > limit) velocity = limit; else if (velocity < -limit) velocity = -limit
+      let velocity = 0, depth = 0
+      if (etaA - brink > DRY || etaB - brink > DRY) {
+        // Upwind momentum flux through the cells on either side.
+        const into = Math.max(0, arriving + through), back = k < n - 1 ? Math.max(0, -(through + flux[k + 1])) : 0
+        const share = Math.min(dt / (ds * width * (h[a] + h[b])), 1 / Math.max(1e-12, into + back))
+        velocity = old + share * (into * (before - old) + back * (u[k + 1] - old))
+        const sA = Math.max(etaA, brink), sB = Math.max(etaB, brink)
+        velocity -= G * dt * (sB - sA) / ds
+        depth = velocity >= 0 ? sA - brink : sB - brink
+      }
+      if (depth > DRY) {
+        const root = inverseCubeRoot(depth), root2 = root * root
+        velocity /= 1 + root2 * root2 * (rough * Math.abs(velocity) + viscous * root2)
+        const limit = Math.min(maxVelocity, 6 * Math.sqrt(G * depth))
+        if (velocity > limit) velocity = limit; else if (velocity < -limit) velocity = -limit
+      } else { velocity = 0; depth = 0 }
+      before = old; arriving = through
       u[k] = velocity
       flux[k] = velocity * depth * width
     }

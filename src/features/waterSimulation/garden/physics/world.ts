@@ -167,7 +167,7 @@ export class PhysicsWorld {
       this.bucketWheels.push(wheel.overshot ? new BucketWheel(wheel.radius, wheel.width, WHEEL_PADDLES + 2) : null)
       this.paddleWheels.push(wheel.overshot ? null : new PaddleWheel(wheel.radius, wheel.width))
       const domain = wheel.overshot ? -1 : this.poolDomain[layout.edges[wheel.edge].a]
-      this.paddleCells.push({ domain, cells: domain >= 0 ? this.cellsNear(domain, wheel.center, 0.3) : new Int32Array(0) })
+      this.paddleCells.push({ domain, cells: domain >= 0 ? this.cellsUnder(domain, wheel) : new Int32Array(0) })
     }
     for (const lift of layout.lifts) {
       const domain = this.poolDomain[lift.pool]
@@ -220,6 +220,16 @@ export class PhysicsWorld {
     const side = Math.sign((start[0] - lift.center[0]) * ax + (start[1] - lift.center[1]) * ay) || 1
     const across = side * (lift.width / 2 + 0.03 + NORIA_POT.reach / 2)
     return [lift.center[0] + ax * across, lift.center[1] + ay * across, lift.hub + lift.radius - NORIA_POT.inset - NORIA_POT.depth / 2]
+  }
+
+  /** The water an undershot wheel's paddles sweep: as wide as the wheel, as long as the chord they dip through. */
+  private cellsUnder(domain: number, { center, direction: [dx, dy], radius, width }: GardenLayout['wheels'][number]): Int32Array {
+    const { grid } = this.domains[domain], cells: number[] = []
+    this.cellsAround(grid, [center], Math.hypot(radius, width), (c, x, y) => {
+      const along = (x - center[0]) * dx + (y - center[1]) * dy, across = (y - center[1]) * dx - (x - center[0]) * dy
+      if (!grid.solid[c] && Math.abs(along) <= radius * 0.8 && Math.abs(across) <= width / 2) cells.push(c)
+    })
+    return cells.length ? Int32Array.from(cells) : this.cellsNear(domain, center, 0.3)
   }
 
   private cellsNear(domain: number, [x, y]: Vec2, radius: number): Int32Array {
@@ -519,7 +529,7 @@ export class PhysicsWorld {
     for (let k = 0; k < this.notches.length; k++) {
       const notch = this.notches[k], channel = this.channels[notch.channel]
       const volume = this.overfall(this.domains[notch.domain].grid, notch, channel.h[0], dt)
-      channel.add(0, volume)
+      channel.add(0, volume, this.overfallSpeed)
       this.rawFlow[notch.edge] += volume / dt
     }
     // Drains: a standpipe ring, Q = C·perimeter·H^1.5.

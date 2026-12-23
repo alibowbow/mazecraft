@@ -482,14 +482,13 @@ export class ShallowWaterGrid {
     for (let k = 0; k < n; k++) {
       const c = spotCells[k], added = depth * spotWeights[k]
       if (zone[c] !== pool) continue
-      // The falling water's momentum mixes into the column it joins, half
-      // through the face on either side.
-      const share = 0.5 * added / (h[c] + added)
       h[c] += added
-      if (this.openX(c)) u[c] += (vx - u[c]) * share
-      if (this.openX(c + 1)) u[c + 1] += (vx - u[c + 1]) * share
-      if (this.openY(c)) v[c] += (vy - v[c]) * share
-      if (this.openY(c + nx)) v[c + nx] += (vy - v[c + nx]) * share
+      // The falling water's momentum mixes into the columns about the four
+      // faces, half of which stand in this cell.
+      if (this.openX(c)) u[c] += (vx - u[c]) * added / (h[c] + h[c - 1])
+      if (this.openX(c + 1)) u[c + 1] += (vx - u[c + 1]) * added / (h[c] + h[c + 1])
+      if (this.openY(c)) v[c] += (vy - v[c]) * added / (h[c] + h[c - nx])
+      if (this.openY(c + nx)) v[c + nx] += (vy - v[c + nx]) * added / (h[c] + h[c + nx])
       if (!this.active[this.tileOf[c]]) this.untilSurvey = 0
     }
     return 0
