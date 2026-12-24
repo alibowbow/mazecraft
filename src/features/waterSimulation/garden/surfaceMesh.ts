@@ -11,6 +11,8 @@ const BED_TUCK = 0.07
 export const WATER_TUCK = 0.045
 /** Finest useful spacing of the mesh over the simulation's cells (m). */
 const MESH_STEP = 0.055
+/** A ribbon starts this far back in its pool: their ripples differ by a hair, and a crack would show (m). */
+const RIBBON_LAP = 0.03
 
 /** Water carried from a pool, or from the source, over an open channel to its lip. */
 export interface WaterLip {
@@ -147,7 +149,11 @@ export function buildWaterSurface(layout: GardenLayout, plan: SurfacePlan, shore
     for (let i = 0; i <= along; i++) for (let j = 0; j <= across; j++) {
       const s = i / along, side = j / across * 2 - 1
       const rx = lip.start[0] - dy * side * half, ry = lip.start[1] + dx * side * half
-      positions.push(rx + dx * lip.length * s, ry + dy * lip.length * s, lip.crest)
+      // From the pool's own bed up to the crest, in step with the shader's draw-down: no ledge at the mouth.
+      const t = Math.min(1, s / 0.85), draw = t * t * (3 - 2 * t)
+      const bed = lip.vessel < 0 ? lip.crest : bedHeight(plan, rx, ry, lip.vessel, lip.crest)
+      const run = i || lip.vessel < 0 ? lip.length * s : -RIBBON_LAP
+      positions.push(rx + dx * run, ry + dy * run, bed + (lip.crest - bed) * draw)
       owners.push(lip.vessel + 1)
       ribbon.push(s, side, half, k + 1)
       root.push(rx, ry, dx, dy)

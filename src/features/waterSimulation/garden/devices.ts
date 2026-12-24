@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { type Edge, type GardenLayout, type Lift, type Tipper, type Wheel } from './layout'
 import type { GardenState } from './simulation'
+import { writeHeight } from './materials'
 import { NORIA_POT, NORIA_POTS, SCREW_PITCH } from './physics/world'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { board, createWoodMaterial, grained, merged, post, strut } from './timber'
@@ -108,7 +109,7 @@ export class GardenDevices {
   /** Screw pockets by lift and fill (in tenths), built on first use. */
   private readonly pocketShapes = new Map<string, THREE.BufferGeometry>()
   /** Flights rolled from bronze sheet. */
-  private readonly flightMaterial = new THREE.MeshPhysicalMaterial({ color: 0xb29a7c, metalness: 1, roughness: 0.5, side: THREE.DoubleSide })
+  private readonly flightMaterial = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0xb29a7c, metalness: 1, roughness: 0.5, side: THREE.DoubleSide }))
   private readonly potWater = new THREE.BoxGeometry(NORIA_POT.width - 0.04, NORIA_POT_DEPTH - 0.05, NORIA_POT.depth * 0.5)
   private readonly bamboo = createWoodMaterial('#cdb981', '#a08a4c', 14, { roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 })
   private readonly teak = createWoodMaterial('#a88a68', '#684c35', 95, { roughness: 0.62 })

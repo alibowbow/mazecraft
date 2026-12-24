@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { writeHeight } from './materials'
 
 /** Joinery shared by the garden's machines: boards, posts, beams, and the timber they are cut from. */
 
@@ -86,7 +87,7 @@ export function createWoodMaterial(light: string, dark: string, rings: number, o
         }`)
   }
   material.customProgramCacheKey = () => 'garden-wood-v1'
-  return material
+  return writeHeight(material)
 }
 
 /** A post from the bed up to an axle, in the plan frame of a device. */

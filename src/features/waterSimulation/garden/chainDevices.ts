@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Gate, GardenLayout, Scoop } from './layout'
+import { writeHeight } from './materials'
 import { GATE_BUCKET_DEPTH, GATE_BUCKET_DROP, GATE_BUCKET_RADIUS, GATE_BUCKET_REACH, pointAlong, TILE_HEIGHT, TILE_SHARE, TILE_THICKNESS } from './mechanics'
 import { PAIL, SEESAW, SEESAW_FOOT, Tray, pailShape, seesawShape } from './physics/chain'
 import { GATE_STATE, SCOOP_STATE, type GardenState } from './simulation'
@@ -120,8 +121,8 @@ export class ChainDevices {
   private readonly hinges: THREE.Matrix4[] = []
   private readonly leans: Float32Array
   private readonly teak = createWoodMaterial('#b08f69', '#6d4e36', 95, { roughness: 0.55 })
-  private readonly copper = new THREE.MeshPhysicalMaterial({ color: 0xe2b190, metalness: 1, roughness: 0.3, envMapIntensity: 1.2, side: THREE.DoubleSide })
-  private readonly rope = new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.95 })
+  private readonly copper = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0xe2b190, metalness: 1, roughness: 0.3, envMapIntensity: 1.2, side: THREE.DoubleSide }))
+  private readonly rope = writeHeight(new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.95 }))
   private readonly water = new THREE.MeshPhysicalMaterial({ color: 0x7fd0d6, roughness: 0.04, ior: 1.333, transparent: true, opacity: 0.68 })
 
   constructor(private readonly layout: GardenLayout, private readonly ceramic: THREE.Material, private readonly brass: THREE.Material) {
@@ -369,8 +370,8 @@ export class ChainDevices {
       this.group.add(mesh)
       return mesh
     }
-    const glaze = new THREE.MeshPhysicalMaterial({ color: 0xf6f1e6, roughness: 0.22, clearcoat: 0.8, clearcoatRoughness: 0.12 })
-    const ink = new THREE.MeshPhysicalMaterial({ color: 0x1f5c78, roughness: 0.25, clearcoat: 0.6, clearcoatRoughness: 0.15 })
+    const glaze = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0xf6f1e6, roughness: 0.22, clearcoat: 0.8, clearcoatRoughness: 0.12 }))
+    const ink = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0x1f5c78, roughness: 0.25, clearcoat: 0.6, clearcoatRoughness: 0.15 }))
     this.materials.push(glaze, ink)
     const slab = new THREE.Shape(), r = 0.03, w = width / 2 - 0.006
     slab.moveTo(-w + r, 0.006); slab.lineTo(w - r, 0.006); slab.quadraticCurveTo(w, 0.006, w, 0.006 + r); slab.lineTo(w, H - 0.006 - r); slab.quadraticCurveTo(w, H - 0.006, w - r, H - 0.006)

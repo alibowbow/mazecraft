@@ -63,6 +63,27 @@ describe('garden shoreline and water surface', () => {
     }
   }, 30_000)
 
+  it.each(layouts)('lets the spouts of %s leave their pools without a step', (_, compile) => {
+    const layout = compile(), plan = surfacePlan(layout), shore = shoreField(layout), lips = waterLips(layout)
+    const geometry = buildWaterSurface(layout, plan, shore)
+    const position = geometry.getAttribute('position'), owner = geometry.getAttribute('aVessel'), ribbon = geometry.getAttribute('aRibbon')
+    const sheet: [number, number, number, number][] = []
+    for (let v = 0; v < position.count; v++) if (!ribbon.getW(v)) sheet.push([position.getX(v), position.getY(v), position.getZ(v), owner.getX(v)])
+    for (let v = 0; v < position.count; v++) {
+      if (!ribbon.getW(v)) continue
+      const lip = lips[ribbon.getW(v) - 1], x = position.getX(v), y = position.getY(v)
+      if (ribbon.getX(v) === 1 || lip.vessel < 0) expect(position.getZ(v)).toBeCloseTo(lip.crest, 5)
+      else if (ribbon.getX(v) === 0) {
+        // The pool's sheet around the root strand stands on the same bed.
+        const near = sheet.filter(([sx, sy, , vessel]) => vessel === lip.vessel + 1 && Math.hypot(sx - x, sy - y) < 0.06).map(corner => corner[2])
+        expect(near.length).toBeGreaterThan(0)
+        expect(position.getZ(v)).toBeGreaterThan(Math.min(...near) - 0.005)
+        expect(position.getZ(v)).toBeLessThan(Math.max(...near) + 0.005)
+      }
+    }
+    geometry.dispose()
+  }, 30_000)
+
   it('keeps the waterline band off outer faces and out of the spouts', () => {
     const layout = compileGarden(createGardenDesign('cascade')), shore = shoreField(layout)
     const { data, width, height } = shore

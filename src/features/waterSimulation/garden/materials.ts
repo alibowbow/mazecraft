@@ -236,12 +236,33 @@ const SPECULAR_AA_GLSL = /* glsl */ `#include <lights_physical_fragment>
 
 /**
  * Off screen, where nobody reads it, alpha carries the height of what was
- * drawn: water looking for its bed there can tell a wall standing in front.
+ * drawn: water looking through that picture can tell what stands in front of
+ * it from what lies behind. Every opaque material of the scene goes through
+ * here, before GardenShadows wraps it; only the studio floor need not, as
+ * anything below zero is plain opaque anyway.
  */
-const OPAQUE_HEIGHT_GLSL = /* glsl */ `#include <opaque_fragment>
-  #ifndef TONE_MAPPING
-    gl_FragColor.a = clamp(1.0 - vGardenWorld.z * 0.1, 0.0, 1.0);
-  #endif`
+export function writeHeight<T extends THREE.Material>(material: T): T {
+  const compile = material.onBeforeCompile, key = material.customProgramCacheKey()
+  material.onBeforeCompile = (shader, renderer) => {
+    compile.call(material, shader, renderer)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vDrawnHeight;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vec4 drawnAt = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          drawnAt = instanceMatrix * drawnAt;
+        #endif
+        vDrawnHeight = (modelMatrix * drawnAt).z;`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vDrawnHeight;')
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+        #ifndef TONE_MAPPING
+          gl_FragColor.a = clamp(1.0 - vDrawnHeight * 0.1, 0.0, 1.0);
+        #endif`)
+  }
+  material.customProgramCacheKey = () => `${key}:height`
+  return material
+}
 
 /** Colours of the glaze beyond its body: the waterline mosaic and the tint it takes where it pools. */
 export interface GlazeUniforms {
@@ -402,7 +423,6 @@ export function createCeramicMaterial(uniforms: GardenUniforms, kind: 'wall' | '
             clearcoatRadiance = mix(clearcoatRadiance, beside, basin);
           #endif
         }`)
-      .replace('#include <opaque_fragment>', OPAQUE_HEIGHT_GLSL)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         ${kind === 'bed' ? /* glsl */ `
           float gardenAo = mix(0.62, 1.0, smoothstep(-0.02, 0.24, vBed.y));
@@ -430,7 +450,7 @@ export function createCeramicMaterial(uniforms: GardenUniforms, kind: 'wall' | '
       `)
   }
   material.customProgramCacheKey = () => `garden-ceramic-${kind}-v16`
-  return material
+  return writeHeight(material)
 }
 
 export function createWallDepthMaterial(uniforms: GardenUniforms): THREE.MeshDepthMaterial {
@@ -604,8 +624,7 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
           // Drawn down from the pool's level at the rim to critical depth at the lip.
           vec4 lip = uLips[int(aRibbon.w - 0.5)];
           float draw = smoothstep(0.0, 0.85, aRibbon.x);
-          float bedZ = position.z, above = aVessel > 0.5 ? depth : lip.y;
-          float rootZ = aVessel > 0.5 && depth > 0.0 ? max(texelFetch(uSurface, ivec2((aRoot.xy - uSurfaceBounds.xy) / uSurfaceBounds.z), 0).x, bedZ) : lip.x;
+          float above = aVessel > 0.5 ? depth : lip.y;
           depth = min(mix(above, lip.y, draw), above + lip.y) * smoothstep(0.0, 0.02, lip.w);
           flow = mix(flow, aRoot.zw * lip.z, max(draw, 0.35));
           squeeze *= 1.0 - draw;
@@ -697,7 +716,7 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
         ${WATER_COLOR_GLSL}
         waterSlope += ringSlope;`))
   }
-  material.customProgramCacheKey = () => 'garden-water-v13'
+  material.customProgramCacheKey = () => 'garden-water-v14'
   return material
 }
 
