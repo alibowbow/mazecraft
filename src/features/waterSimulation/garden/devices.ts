@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { type Edge, type GardenLayout, type Lift, type Tipper, type Wheel } from './layout'
 import type { GardenState } from './simulation'
 import { CHANNEL_WALL } from './geometry'
-import { writeHeight } from './materials'
+import { createAgedMaterial, writeHeight } from './materials'
 import { NORIA_POTS, NORIA_SPILL, SCREW_PITCH } from './physics/world'
 import { Tray } from './physics/chain'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -226,7 +226,7 @@ export class GardenDevices {
   private readonly norias: Noria[] = []
   private readonly geometries: THREE.BufferGeometry[] = []
   /** Flights rolled from bronze sheet. */
-  private readonly flightMaterial = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0xb29a7c, metalness: 1, roughness: 0.5, side: THREE.DoubleSide }))
+  private readonly flightMaterial = createAgedMaterial('#a8947a', '#877359', { metalness: 1, roughness: 0.48, side: THREE.DoubleSide })
   /** The level surface of the water in a pot; scaled and moved every frame. */
   private readonly potWater = new THREE.PlaneGeometry(1, 1)
   private readonly instanced: THREE.InstancedMesh[] = []
@@ -237,7 +237,7 @@ export class GardenDevices {
   /** Set whenever a part moved, so the caller can refresh the shadows. */
   moved = false
 
-  constructor(private readonly layout: GardenLayout, private readonly ceramic: THREE.Material, private readonly brass: THREE.Material, private readonly water: THREE.Material) {
+  constructor(private readonly layout: GardenLayout, private readonly stone: THREE.Material, private readonly brass: THREE.Material, private readonly water: THREE.Material) {
     this.group.name = 'garden-machinery'
     for (const tipper of layout.tippers) this.tippers.push(this.buildTipper(tipper))
     for (const wheel of layout.wheels) this.wheels.push({ ...this.buildWheel(wheel), spin: 0, angle: wheel.index * 0.7 })
@@ -289,18 +289,18 @@ export class GardenDevices {
     // The closed end is a cut node: plain across, where the culm's fibres run along.
     const cut = (x: number, y: number, z: number): [number, number, number] => [x, y * 0.3, z * 0.3]
     this.mesh(merged([tube, inner, lip, cap, ...nodes].map((part, k) => grained(part, k > 3 ? 0.93 : 0.31, k === 3 ? cut : culm))), this.bamboo, pivot, 'garden-tipper-tube')
-    // Brass axle through two ceramic posts standing on the bed.
+    // Brass axle through two stone posts standing on the bed.
     const span = TIPPER_RADIUS + 0.09
     const axle = new THREE.CylinderGeometry(0.016, 0.016, span * 2 + 0.1, 12)
     this.mesh(axle, this.brass, group, 'garden-tipper-axle')
     const base = tipper.base - tipper.pivotZ
-    this.mesh(merged([post(0, -span, base, 0.05), post(0, span, base, 0.05)]), this.ceramic, group, 'garden-tipper-posts')
+    this.mesh(merged([post(0, -span, base, 0.05), post(0, span, base, 0.05)]), this.stone, group, 'garden-tipper-posts')
     // The closed end rests (and knocks) on a small stone post.
     const [tx, , tz] = [TIPPER_TAIL * 0.8 * Math.cos(TIPPER_REST), 0, -TIPPER_TAIL * 0.8 * Math.sin(TIPPER_REST) - TIPPER_RADIUS]
     const stone = new THREE.CylinderGeometry(0.05, 0.06, Math.max(0.02, tz - base), 16)
     stone.rotateX(Math.PI / 2)
     stone.translate(tx, 0, (tz + base) / 2)
-    this.mesh(stone, this.ceramic, group, 'garden-tipper-rest')
+    this.mesh(stone, this.stone, group, 'garden-tipper-rest')
     this.group.add(group)
     return { group, pivot }
   }
@@ -375,7 +375,7 @@ export class GardenDevices {
     this.mesh(merged([hub, axle, ...caps]), this.brass, pivot, 'garden-wheel-hub')
     // Two posts carry the axle: from the bed under a fall, from the walls beside a gate.
     const size = wheel.overshot ? 0.05 : 0.07
-    this.mesh(merged([-1, 1].map(side => post(0, side * span, foot, 0.05, size))), this.ceramic, group, 'garden-wheel-posts')
+    this.mesh(merged([-1, 1].map(side => post(0, side * span, foot, 0.05, size))), this.stone, group, 'garden-wheel-posts')
     this.group.add(group)
     return { group, pivot }
   }
@@ -451,7 +451,7 @@ export class GardenDevices {
       frame.push(strut(new THREE.Vector3(-0.75, y, base), top, 0.12), strut(new THREE.Vector3(0.75, y, base), top, 0.12))
       frame.push(strut(new THREE.Vector3(-0.42, y, base * 0.45), new THREE.Vector3(0.42, y, base * 0.45), 0.08))
     }
-    this.mesh(merged(frame), this.ceramic, group, 'garden-noria-frame')
+    this.mesh(merged(frame), this.stone, group, 'garden-noria-frame')
     this.group.add(group)
     return { group, pivot, water, pots }
   }
@@ -524,9 +524,9 @@ export class GardenDevices {
     group.rotation.set(0, -incline, Math.atan2(lift.direction[1], lift.direction[0]), 'ZYX')
     const pivot = new THREE.Group()
     group.add(pivot)
-    // Open trough the screw turns in: a half-pipe, glazed like the basins.
+    // Open trough the screw turns in: a half-pipe of the basins' own stone.
     const radii = screwRadii(R)
-    this.mesh(halfPipe(radii.outer, radii.inner, L), this.ceramic, group, 'garden-screw-trough')
+    this.mesh(halfPipe(radii.outer, radii.inner, L), this.stone, group, 'garden-screw-trough')
     // Helical flights: a ribbon from the shaft to the rim, one turn per pitch.
     // Unturned, their upper end stands at the bottom of the trough: a pocket
     // has ridden all the way up just as the flight behind it gets there. The
@@ -558,7 +558,7 @@ export class GardenDevices {
     const lower = new RoundedBoxGeometry(0.16, 0.5, 0.12, 3, 0.035); lower.translate(-0.12, 0, -R * 0.4); frame.push(lower)
     const head = new RoundedBoxGeometry(0.16, 0.6, 0.14, 3, 0.04); head.translate(L + 0.14, 0, 0); frame.push(head)
     const motor = new RoundedBoxGeometry(0.34, 0.3, 0.26, 4, 0.08); motor.translate(L + 0.3, 0, 0.22); frame.push(motor)
-    this.mesh(merged(frame), this.ceramic, group, 'garden-screw-bearings')
+    this.mesh(merged(frame), this.stone, group, 'garden-screw-bearings')
     const gear = new THREE.CylinderGeometry(0.16, 0.16, 0.05, 24)
     gear.rotateZ(-Math.PI / 2); gear.translate(L + 0.2, 0, 0)
     this.mesh(gear, this.brass, pivot, 'garden-screw-gear')
@@ -568,7 +568,7 @@ export class GardenDevices {
     post.rotateX(Math.PI / 2)
     const run = L * Math.cos(incline)
     post.translate(lift.center[0] + lift.direction[0] * (run + 0.1), lift.center[1] + lift.direction[1] * (run + 0.1), top / 2)
-    this.mesh(post, this.ceramic, this.group, 'garden-screw-post')
+    this.mesh(post, this.stone, this.group, 'garden-screw-post')
     // Pockets of level water that ride up on the flights. The wall and the
     // shaft hide their edges.
     const pocket = new ScrewPocket(radii.inner + 0.003, radii.shaft - 0.002, SCREW_PITCH, incline), surfaces = Array.from({ length: pocket.steps + 1 }, (_, step) => pocket.surface(step))

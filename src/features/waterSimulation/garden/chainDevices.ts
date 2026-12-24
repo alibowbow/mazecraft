@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Gate, GardenLayout, Scoop } from './layout'
-import { writeHeight } from './materials'
+import { createAgedMaterial, writeHeight } from './materials'
 import { GATE_BUCKET_DEPTH, GATE_BUCKET_DROP, GATE_BUCKET_RADIUS, GATE_BUCKET_REACH, pointAlong, TILE_HEIGHT, TILE_SHARE, TILE_THICKNESS } from './mechanics'
 import { PAIL, SEESAW, SEESAW_FOOT, Tray, pailShape, seesawShape } from './physics/chain'
 import { GATE_STATE, SCOOP_STATE, type GardenState } from './simulation'
@@ -37,7 +37,7 @@ export function chainAction(layout: GardenLayout, state: GardenState): THREE.Vec
 
 /**
  * The machines of the water dominoes: a sluice blade and the bucket that
- * hauls it up, a row of glazed dominoes on brass axles, a teak seesaw and
+ * hauls it up, a row of marble dominoes on brass axles, a teak seesaw and
  * two flights of copper pails. They stand and swing exactly as the physics
  * leaves them, and hold the water it says they hold.
  */
@@ -143,10 +143,10 @@ export class ChainDevices {
   private readonly hinges: THREE.Matrix4[] = []
   private readonly leans: Float32Array
   private readonly teak = createWoodMaterial('#b08f69', '#6d4e36', 95, { roughness: 0.55 })
-  private readonly copper = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0xe2b190, metalness: 1, roughness: 0.3, envMapIntensity: 1.2, side: THREE.DoubleSide }))
+  private readonly copper = createAgedMaterial('#bd9479', '#a07860', { metalness: 1, roughness: 0.36, side: THREE.DoubleSide })
   private readonly rope = writeHeight(new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.95 }))
 
-  constructor(private readonly layout: GardenLayout, private readonly ceramic: THREE.Material, private readonly brass: THREE.Material, private readonly water: THREE.Material) {
+  constructor(private readonly layout: GardenLayout, private readonly stone: THREE.Material, private readonly brass: THREE.Material, private readonly water: THREE.Material) {
     this.group.name = 'garden-chain-machinery'
     this.materials.push(this.teak, this.copper, this.rope)
     for (const gate of layout.gates) this.sluices.push(this.buildSluice(gate))
@@ -290,7 +290,7 @@ export class ChainDevices {
     frame.position.set(scoop.at[0], scoop.at[1], scoop.z)
     frame.rotation.z = Math.atan2(scoop.direction[1], scoop.direction[0])
     const base = scoop.base - scoop.z
-    this.mesh(merged([-1, 1].map(s => pillar(0, s * side, base, 0.02, radius))), this.ceramic, frame, `${name}-pillars`)
+    this.mesh(merged([-1, 1].map(s => pillar(0, s * side, base, 0.02, radius))), this.stone, frame, `${name}-pillars`)
     const axles = [-1, 1].map(s => {
       const axle = new THREE.CylinderGeometry(0.014, 0.014, side - scoop.width / 2 + 0.03, 12)
       axle.translate(0, s * (side + scoop.width / 2 + 0.03) / 2, 0)
@@ -395,16 +395,16 @@ export class ChainDevices {
       this.group.add(mesh)
       return mesh
     }
-    const glaze = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0xf6f1e6, roughness: 0.22, clearcoat: 0.8, clearcoatRoughness: 0.12 }))
-    const ink = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0x1f5c78, roughness: 0.25, clearcoat: 0.6, clearcoatRoughness: 0.15 }))
-    this.materials.push(glaze, ink)
+    const marble = createAgedMaterial('#ece6da', '#cdc4b4', { roughness: 0.46 })
+    const ink = writeHeight(new THREE.MeshStandardMaterial({ color: 0x2f2b27, roughness: 0.55 }))
+    this.materials.push(marble, ink)
     const slab = new THREE.Shape(), r = 0.03, w = width / 2 - 0.006
     slab.moveTo(-w + r, 0.006); slab.lineTo(w - r, 0.006); slab.quadraticCurveTo(w, 0.006, w, 0.006 + r); slab.lineTo(w, H - 0.006 - r); slab.quadraticCurveTo(w, H - 0.006, w - r, H - 0.006)
     slab.lineTo(-w + r, H - 0.006); slab.quadraticCurveTo(-w, H - 0.006, -w, H - 0.006 - r); slab.lineTo(-w, 0.006 + r); slab.quadraticCurveTo(-w, 0.006, -w + r, 0.006)
     const tile = new THREE.ExtrudeGeometry(slab, { depth: T - 0.012, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 3, curveSegments: 6 })
     tile.translate(0, 0, -(T - 0.012) / 2)
     tile.rotateX(Math.PI / 2); tile.rotateZ(Math.PI / 2)
-    this.tiles.push(instanced(tile, glaze, count, 'garden-dominoes'))
+    this.tiles.push(instanced(tile, marble, count, 'garden-dominoes'))
     // Brass axle through the trough's walls, with a bob each side that rights the tile.
     const outside = layout.edges[layout.tiles[0].edge].width / 2 + 0.085, fittings: THREE.BufferGeometry[] = []
     const axle = new THREE.CylinderGeometry(0.008, 0.008, outside * 2 + 0.02, 10)

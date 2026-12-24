@@ -4,6 +4,8 @@ import { createEmptyGraph } from '../../../core/maze'
 import { createTestProject } from '../../../test/projectFixture'
 import { buildFluidLayout } from './layout'
 import { FreeSurfacePresentation3D } from './presentation3d'
+import { getWaterTheme, normalizeWaterLook, WATER_THEMES } from './lookdev'
+import { GARDEN_STONES } from '../garden/presentation'
 
 describe('visual maze look controls', () => {
   it('preserves the sculpted network, terrace profile and field texture across look edits', () => {
@@ -39,5 +41,17 @@ describe('visual maze look controls', () => {
     expect(field.material.transmission).toBeGreaterThan(0.9)
     expect(board.content.getObjectByName('extruded-maze-walls')).toBe(walls)
     board.dispose()
+  })
+})
+
+describe('stone palette', () => {
+  it('offers the same stone in the studio as the garden is built from', () => {
+    for (const { id, wall } of WATER_THEMES) expect(wall).toBe(GARDEN_STONES[id].stone)
+  })
+
+  it('moves walls stored from the former palette to their stone and keeps hand-picked colours', () => {
+    expect(normalizeWaterLook({ theme: 'glacier', wallColor: '#30BAFF' }).wallColor).toBe(getWaterTheme('glacier').wall)
+    expect(normalizeWaterLook({ wallColor: '#123456' }).wallColor).toBe('#123456')
+    expect(normalizeWaterLook({ wallColor: null }).wallColor).toBeNull()
   })
 })

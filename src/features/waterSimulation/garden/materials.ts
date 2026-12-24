@@ -137,6 +137,24 @@ const SMOOTH_SURFACE_GLSL = /* glsl */ `
 
 export type GardenUniforms = ReturnType<typeof createGardenUniforms>
 
+const SWELL_GLSL = /* glsl */ `
+  float gardenHash3(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
+  /** Smooth 3D value noise with its exact gradient: x = value (0–1), yzw = d/dp. */
+  vec4 gardenSwell(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0), du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    float a = gardenHash3(i), b = gardenHash3(i + vec3(1.0, 0.0, 0.0)), c = gardenHash3(i + vec3(0.0, 1.0, 0.0)), d = gardenHash3(i + vec3(1.0, 1.0, 0.0));
+    float e = gardenHash3(i + vec3(0.0, 0.0, 1.0)), g = gardenHash3(i + vec3(1.0, 0.0, 1.0)), h = gardenHash3(i + vec3(0.0, 1.0, 1.0)), k = gardenHash3(i + 1.0);
+    float kx = b - a, ky = c - a, kz = e - a, kxy = a - b - c + d, kyz = a - c - e + h, kzx = a - b - e + g, kxyz = -a + b + c - d + e - g - h + k;
+    return vec4(a + kx * u.x + ky * u.y + kz * u.z + kxy * u.x * u.y + kyz * u.y * u.z + kzx * u.z * u.x + kxyz * u.x * u.y * u.z,
+      du * vec3(kx + kxy * u.y + kzx * u.z + kxyz * u.y * u.z, ky + kyz * u.z + kxy * u.x + kxyz * u.z * u.x, kz + kzx * u.x + kyz * u.y + kxyz * u.x * u.y));
+  }
+`
+
 export const GARDEN_COMMON_GLSL = /* glsl */ `
   uniform sampler2D uGardenField;
   uniform vec4 uGardenBounds;
@@ -152,27 +170,13 @@ export const GARDEN_COMMON_GLSL = /* glsl */ `
     q += dot(q, q.yzx + 33.33);
     return fract((q.x + q.y) * q.z);
   }
-  float gardenHash3(vec3 p) {
-    p = fract(p * 0.1031);
-    p += dot(p, p.zyx + 31.32);
-    return fract((p.x + p.y) * p.z);
-  }
   float gardenNoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
     return mix(mix(gardenHash(i), gardenHash(i + vec2(1.0, 0.0)), u.x),
       mix(gardenHash(i + vec2(0.0, 1.0)), gardenHash(i + vec2(1.0, 1.0)), u.x), u.y);
   }
-  /** Smooth 3D value noise with its exact gradient: x = value (0–1), yzw = d/dp. */
-  vec4 gardenSwell(vec3 p) {
-    vec3 i = floor(p), f = fract(p);
-    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0), du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    float a = gardenHash3(i), b = gardenHash3(i + vec3(1.0, 0.0, 0.0)), c = gardenHash3(i + vec3(0.0, 1.0, 0.0)), d = gardenHash3(i + vec3(1.0, 1.0, 0.0));
-    float e = gardenHash3(i + vec3(0.0, 0.0, 1.0)), g = gardenHash3(i + vec3(1.0, 0.0, 1.0)), h = gardenHash3(i + vec3(0.0, 1.0, 1.0)), k = gardenHash3(i + 1.0);
-    float kx = b - a, ky = c - a, kz = e - a, kxy = a - b - c + d, kyz = a - c - e + h, kzx = a - b - e + g, kxyz = -a + b + c - d + e - g - h + k;
-    return vec4(a + kx * u.x + ky * u.y + kz * u.z + kxy * u.x * u.y + kyz * u.y * u.z + kzx * u.z * u.x + kxyz * u.x * u.y * u.z,
-      du * vec3(kx + kxy * u.y + kzx * u.z + kxyz * u.y * u.z, ky + kyz * u.z + kxy * u.x + kxyz * u.z * u.x, kz + kzx * u.x + kyz * u.y + kxyz * u.x * u.y));
-  }
+  ${SWELL_GLSL}
   /**
    * Share of a pixel covered by lines of half width j at every integer, for a
    * pixel w wide centred on x: the exact box filter, so joints settle to their
@@ -266,89 +270,104 @@ export function writeHeight<T extends THREE.Material>(material: T): T {
   return material
 }
 
-/** Colours of the glaze beyond its body: the waterline mosaic and the tint it takes where it pools. */
-export interface GlazeUniforms {
-  uAccent: THREE.IUniform<THREE.Color>
-  uAccentDeep: THREE.IUniform<THREE.Color>
-  uAccentLight: THREE.IUniform<THREE.Color>
-  uGlazePool: THREE.IUniform<THREE.Color>
+/**
+ * Things worn by hands and weather: metal gone uneven under its patina, bone
+ * and marble with clouds in them. The pattern belongs to the object, so it
+ * turns and falls with it; every instance is cut from another spot.
+ */
+export function createAgedMaterial(light: THREE.ColorRepresentation, dark: THREE.ColorRepresentation, options: THREE.MeshPhysicalMaterialParameters): THREE.MeshPhysicalMaterial {
+  const material = new THREE.MeshPhysicalMaterial({ color: 0xffffff, ...options })
+  const uniforms = { uAgedLight: { value: new THREE.Color(light) }, uAgedDark: { value: new THREE.Color(dark) } }
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vAged;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vAged = position;
+        #ifdef USE_INSTANCING
+          vAged += float(gl_InstanceID) * vec3(1.7, 0.9, 2.3);
+        #endif`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vAged;\nuniform vec3 uAgedLight;\nuniform vec3 uAgedDark;\n${SWELL_GLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float agedPixel = length(fwidth(vAged));
+        float agedCloud = gardenSwell(vAged * 7.0 + gardenSwell(vAged * 3.0).x * 2.0).x * 0.6 + gardenSwell(vAged * 23.0).x * 0.4;
+        float agedFine = mix(gardenSwell(vAged * 140.0).x, 0.5, smoothstep(0.002, 0.007, agedPixel));
+        float aged = smoothstep(0.28, 0.8, agedCloud * 0.75 + agedFine * 0.25);
+        diffuseColor.rgb *= mix(uAgedLight, uAgedDark, aged);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (aged - 0.4) * 0.28, 0.08, 1.0);`)
+      .replace('#include <lights_physical_fragment>', SPECULAR_AA_GLSL)
+  }
+  material.customProgramCacheKey = () => 'garden-aged-v1'
+  return writeHeight(material)
 }
 
-export function createGlazeUniforms(): GlazeUniforms {
-  return {
-    uAccent: { value: new THREE.Color('#2458a6') }, uAccentDeep: { value: new THREE.Color('#173a78') },
-    uAccentLight: { value: new THREE.Color('#7fa8d6') }, uGlazePool: { value: new THREE.Color('#dfeaec') },
-  }
+/** What sets one stone apart from another beyond its colour. */
+export interface StoneUniforms {
+  /** Its darker layers, relative to the body colour. */
+  uVein: THREE.IUniform<THREE.Color>
+  /** Metal let into the walls above the waterline. */
+  uInlay: THREE.IUniform<THREE.Color>
+  /** How strongly it shows its layers, its open pores and its crystals (0–1). */
+  uStone: THREE.IUniform<THREE.Vector3>
+}
+
+export function createStoneUniforms(): StoneUniforms {
+  return { uVein: { value: new THREE.Color(0.8, 0.72, 0.62) }, uInlay: { value: new THREE.Color('#a98a5c') }, uStone: { value: new THREE.Vector3(1, 1, 0.3) } }
 }
 
 /**
- * The one ornament: a course of small glazed mosaic at the waterline, on
- * faces that hold water. Each tile keeps its own shade of the accent and sits
- * a hair out of true; joints are box-filtered, so they fade with distance.
+ * Sawn from one block: every cut runs through the same layers in space, which
+ * lie as strata on upright faces and open into clouds on level ones. Whatever
+ * is finer than a pixel settles to its mean.
  */
-const MOSAIC_GLSL = /* glsl */ `
-  float mosaic = 0.0;
-  vec2 mosaicSlope = vec2(0.0);
-  vec3 mosaicAxis = vec3(0.0);
-  {
-    // The face's heading, snapped to eighths of a turn: courses run straight
-    // along straight walls and take a cut tile at each step round a bend.
-    float turn = floor(atan(stoneNormal.y, stoneNormal.x) / 0.7853982 + 0.5) * 0.7853982;
-    mosaicAxis = vec3(-sin(turn), cos(turn), 0.0);
-    ivec2 shoreSize = textureSize(uShore, 0);
-    vec2 shoreUv = gardenUv(vGardenWorld.xy + stoneNormal.xy * 0.06);
-    float line = texelFetch(uShore, clamp(ivec2(shoreUv * vec2(shoreSize)), ivec2(0), shoreSize - 1), 0).g;
-    const float TILE = 0.031;
-    const float COURSES = 5.0;
-    vec2 tileUv = vec2(dot(vGardenWorld, mosaicAxis), vGardenWorld.z - line + 0.085) / TILE;
-    vec2 footprint = (abs(vec2(dot(dFdx(vGardenWorld), mosaicAxis), dFdx(vGardenWorld.z))) + abs(vec2(dot(dFdy(vGardenWorld), mosaicAxis), dFdy(vGardenWorld.z)))) / TILE;
-    float upright = 1.0 - smoothstep(0.12, 0.3, abs(stoneNormal.z));
-    vec2 band = clamp((vec2(tileUv.y, COURSES - tileUv.y)) / max(footprint.y, 1e-3) + 0.5, 0.0, 1.0);
-    mosaic = line > -50.0 ? band.x * band.y * upright : 0.0;
-    if (mosaic > 0.0) {
-      vec2 cell = floor(tileUv), f = fract(tileUv);
-      float shade = gardenHash(cell + turn * 7.0 + 11.0), pick = gardenHash(cell * 1.7 + turn * 3.0 + 5.0);
-      vec3 tile = mix(uAccentDeep, uAccent, smoothstep(0.0, 0.55, shade));
-      tile = mix(tile, uAccentLight, smoothstep(0.8, 0.86, pick) * (0.5 + 0.5 * shade));
-      vec3 mean = mix(mix(uAccentDeep, uAccent, 0.72), uAccentLight, 0.13);
-      // Single tiles dissolve into the course before they are smaller than a pixel.
-      float far = smoothstep(0.45, 1.1, max(footprint.x, footprint.y));
-      tile = mix(tile, mean, far);
-      vec2 joint = gardenJoint(tileUv, footprint, vec2(0.045));
-      float grout = joint.x + joint.y - joint.x * joint.y;
-      tile = mix(tile, diffuseColor.rgb * 0.86, grout);
-      diffuseColor.rgb = mix(diffuseColor.rgb, tile, mosaic);
-      vec2 rim = min(f, 1.0 - f);
-      vec2 pillow = (1.0 - smoothstep(0.05, 0.24, rim)) * sign(f - 0.5) * 0.3;
-      mosaicSlope = (pillow + (vec2(shade, pick) - 0.5) * 0.1) * (1.0 - far) * mosaic;
+const STONE_GLSL = /* glsl */ `
+  uniform vec3 uVein;
+  uniform vec3 uInlay;
+  uniform vec3 uStone;
+  /** Colour gain (rgb) and how far a pore is open (a). */
+  vec4 stoneAt(vec3 p, float pixel) {
+    vec3 broad = vec3(p.xy * 0.45, p.z * 0.7);
+    float fold = gardenSwell(broad).x * 1.6 + gardenSwell(p * 1.7 + 4.1).x * 0.34;
+    float bed = p.z + fold * 0.13;
+    float layer = gardenSwell(vec3(p.xy * 0.6, bed * 7.0)).x;
+    float thin = gardenSwell(vec3(p.xy * 1.6 + 9.0, bed * 26.0)).x;
+    // Nothing finer than a pixel is worked out at all.
+    float hair = 0.5, grain = 0.0, crystal = 0.0, pore = 0.0;
+    if (pixel < 0.012) hair = mix(gardenSwell(vec3(p.xy * 4.0 + 3.0, bed * 88.0)).x, 0.5, smoothstep(0.004, 0.012, pixel));
+    float strata = smoothstep(0.32, 0.8, layer * 0.34 + thin * 0.4 + hair * 0.26);
+    // Level cuts lie along the layers: clouds and drawn-out wisps.
+    float cloud = gardenSwell(p * 3.3 + 17.0).x - 0.5;
+    float wisp = smoothstep(0.5, 0.85, gardenSwell(vec3(p.x * 2.2 + fold * 1.4, p.y * 9.0 - fold * 2.0, p.z * 3.0)).x);
+    vec3 tone = mix(vec3(1.05), uVein, clamp(strata * 0.55 + wisp * 0.16, 0.0, 1.0) * uStone.x) * (1.0 + cloud * 0.1);
+    if (pixel < 0.01) {
+      grain = (gardenSwell(p * 210.0).x - 0.5) * (1.0 - smoothstep(0.0015, 0.005, pixel));
+      crystal = smoothstep(0.72, 0.86, gardenSwell(p * 95.0 + 5.0).x) * (1.0 - smoothstep(0.003, 0.01, pixel));
+      // Pores lie along the layers, in some of them only.
+      pore = smoothstep(0.7, 0.82, gardenSwell(vec3(p.xy * 62.0, bed * 230.0) + 31.0).x) * smoothstep(0.5, 0.75, thin) * uStone.y * (1.0 - smoothstep(0.0015, 0.005, pixel));
     }
+    tone *= 1.0 + grain * 0.09 + crystal * 0.24 * uStone.z;
+    return vec4(tone * (1.0 - pore * 0.34), pore);
   }
 `
 
 /**
- * Glazed ceramic. The body is one clean colour under a deep clear glaze that
- * was poured by hand: it undulates by a hair, thins over the crowns and pools
- * in the hollows. Cavity shading comes from the shoreline field, so corners
- * and submerged faces read as one cast object sitting in real light.
+ * Honed stone: a matt body that shows its layers and pores, darker and with a
+ * sheen where water keeps it wet. A fine line of metal, let in just above the
+ * waterline, is its one ornament; pool floors are ground from the same stone
+ * with chips of it cast in. Cavity shading comes from the shoreline field.
  */
-export function createCeramicMaterial(uniforms: GardenUniforms, kind: 'wall' | 'bed' | 'trim', glaze: GlazeUniforms = createGlazeUniforms()): THREE.MeshPhysicalMaterial {
-  const material = new THREE.MeshPhysicalMaterial({
-    color: 0xf2ece2, roughness: kind === 'bed' ? 0.3 : 0.18, metalness: 0,
-    clearcoat: 1, clearcoatRoughness: kind === 'bed' ? 0.06 : 0.02,
-    ior: 1.5, envMapIntensity: 1, sheen: 0, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xfff1dc),
-  })
+export function createStoneMaterial(uniforms: GardenUniforms, kind: 'wall' | 'bed' | 'trim', stone: StoneUniforms = createStoneUniforms()): THREE.MeshPhysicalMaterial {
+  const material = new THREE.MeshPhysicalMaterial({ color: 0xe6dccb, roughness: 0.6, metalness: 0, ior: 1.5, envMapIntensity: 1 })
   material.onBeforeCompile = shader => {
     inject(shader, uniforms)
-    Object.assign(shader.uniforms, glaze)
+    Object.assign(shader.uniforms, stone)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGardenNormal;')
       .replace('#include <defaultnormal_vertex>', '#include <defaultnormal_vertex>\nvGardenNormal = normalize(mat3(modelMatrix) * objectNormal);')
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vGardenNormal;
-      uniform vec3 uAccent;
-      uniform vec3 uAccentDeep;
-      uniform vec3 uAccentLight;
-      uniform vec3 uGlazePool;`)
+      varying vec3 vGardenNormal;`)
     if (kind === 'bed') {
       // The bed shares the water sheet's lattice: the depth above it and the
       // distance to the walls come down per vertex.
@@ -372,46 +391,67 @@ export function createCeramicMaterial(uniforms: GardenUniforms, kind: 'wall' | '
           if (position.z > aFloor) transformed.z = aFloor + (position.z - aFloor) * uWallScale;`)
     }
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${STONE_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 stoneNormal = normalize(vGardenNormal);
+        float stonePixel = length(fwidth(vGardenWorld)) * 0.7;
+        vec4 stoneTone = ${kind === 'bed' ? 'vec4(vec3(1.0 + (gardenSwell(vGardenWorld * 3.3).x - 0.5) * 0.08), 0.0)' : 'stoneAt(vGardenWorld, stonePixel)'};
+        float stoneWet = 0.0, stoneInlay = 0.0;
+        diffuseColor.rgb *= stoneTone.rgb;
         ${kind === 'bed' ? /* glsl */ `
-          // Pool floor: small pale mosaic, every tile a slightly different tint.
-          vec2 tileUv = vGardenWorld.xy / 0.047, footprint = fwidth(tileUv);
-          vec2 cell = floor(tileUv);
-          float shade = gardenHash(cell), pick = gardenHash(cell + 41.0);
-          float far = smoothstep(0.5, 1.2, max(footprint.x, footprint.y));
-          vec3 tile = mix(vec3(0.9, 0.97, 0.985), vec3(1.02, 1.0, 0.975), shade);
-          tile = mix(tile, vec3(0.74, 0.9, 0.93), smoothstep(0.86, 0.9, pick) * 0.8);
-          tile = mix(tile, vec3(0.945, 0.977, 0.973), far);
-          vec2 joint = gardenJoint(tileUv, footprint, vec2(0.04));
-          diffuseColor.rgb *= tile * (1.0 - 0.13 * (joint.x + joint.y - joint.x * joint.y));
-          vec3 swellSlope = vec3(0.0);
-        ` : /* glsl */ `
-          // A poured glaze: broad swells and a finer ripple, a few thousandths
-          // of slope each, seen only in how reflections bend.
-          vec4 swell = gardenSwell(vGardenWorld * 2.6), dimple = gardenSwell(vGardenWorld * 9.0 + 7.3);
-          float glazeFine = 1.0 - smoothstep(0.2, 0.7, length(fwidth(vGardenWorld)) * 9.0);
-          vec3 swellSlope = swell.yzw * 0.012 + dimple.yzw * 0.005 * glazeFine;
-          // Thick where it ran together, thin where it drew off the crowns.
-          float crown = smoothstep(0.1, 0.45, stoneNormal.z) * (1.0 - smoothstep(0.75, 0.97, stoneNormal.z));
-          float pooled = clamp(0.32 + (swell.x - 0.5) * 0.4 + (dimple.x - 0.5) * 0.16 - crown * 0.32, 0.0, 1.0);
-          diffuseColor.rgb *= mix(vec3(1.0), uGlazePool, pooled);
-          ${kind === 'wall' ? MOSAIC_GLSL : ''}
-        `}`)
+          // Chips of the stone, cast in and ground flat.
+          for (int k = 0; k < 2; k++) {
+            float size = k == 0 ? 0.034 : 0.015;
+            vec2 at = vGardenWorld.xy / size + float(k) * 17.3, cell = floor(at);
+            float pick = gardenHash(cell + 3.0), lean = gardenHash(cell + 27.0) * 6.283, wide = 0.2 + 0.2 * gardenHash(cell + 51.0);
+            vec2 off = at - cell - 0.5 - (vec2(gardenHash(cell + 71.0), gardenHash(cell + 97.0)) - 0.5) * (0.9 - 2.0 * wide);
+            off = mat2(cos(lean), sin(lean), -sin(lean), cos(lean)) * off;
+            float edge = stonePixel / size, chip = 1.0 - smoothstep(wide - edge, wide + edge, max(abs(off.x) * 1.15 + abs(off.y) * 0.4, abs(off.y) * 1.5));
+            vec3 tint = pick < 0.4 ? vec3(1.1) : pick < 0.8 ? mix(vec3(1.0), uVein, 0.4) : mix(vec3(1.0), uVein, 0.85);
+            diffuseColor.rgb *= mix(vec3(1.0), tint, chip * step(0.3, gardenHash(cell + 13.0)) * (1.0 - smoothstep(0.25, 0.7, edge)) * 0.8);
+          }
+          stoneWet = smoothstep(0.0, 0.004, vBed.x);
+        ` : kind === 'wall' ? /* glsl */ `
+          {
+            vec2 beside = gardenUv(vGardenWorld.xy + stoneNormal.xy * 0.06);
+            ivec2 shoreSize = textureSize(uShore, 0);
+            float line = texelFetch(uShore, clamp(ivec2(beside * vec2(shoreSize)), ivec2(0), shoreSize - 1), 0).g;
+            float upright = 1.0 - smoothstep(0.12, 0.3, abs(stoneNormal.z));
+            if (line > -50.0 && upright > 0.0) {
+              float rise = vGardenWorld.z - line, tall = max(fwidth(vGardenWorld.z), 1e-4);
+              stoneInlay = clamp((0.0055 - abs(rise - 0.062)) / tall + 0.5, 0.0, 1.0) * min(1.0, 0.011 / tall) * upright;
+              // Where the level steps from one pool to the next the line stops short, like a joint.
+              vec2 along = normalize(vec2(-stoneNormal.y, stoneNormal.x)) * 0.09;
+              for (int side = -1; side <= 1; side += 2) {
+                vec2 next = gardenUv(vGardenWorld.xy + stoneNormal.xy * 0.06 + along * float(side));
+                if (abs(texelFetch(uShore, clamp(ivec2(next * vec2(shoreSize)), ivec2(0), shoreSize - 1), 0).g - line) > 0.004) stoneInlay = 0.0;
+              }
+              vec4 water = gardenSurface(vGardenWorld.xy + stoneNormal.xy * 0.07);
+              // Capillary damp and the last wave's reach: a soft, uneven margin.
+              float reach = 0.022 + 0.03 * gardenSwell(vec3(vGardenWorld.xy * 7.0, 1.0)).x;
+              if (water.y > 0.002) stoneWet = (1.0 - smoothstep(reach * 0.5, reach, vGardenWorld.z - water.x)) * upright;
+            }
+          }
+        ` : ''}
+        diffuseColor.rgb *= mix(vec3(1.0), ${kind === 'bed' ? 'vec3(0.94, 0.95, 0.95)' : 'vec3(0.74, 0.72, 0.69)'}, stoneWet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uInlay, stoneInlay);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (stoneTone.g - 0.95) * 0.25 + stoneTone.a * 0.2, 0.2, 1.0);
+        roughnessFactor = mix(mix(roughnessFactor, 0.24, stoneWet * ${kind === 'bed' ? '0.4' : '0.9'}), 0.36, stoneInlay);`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        metalnessFactor = mix(metalnessFactor, 1.0, stoneInlay);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
-          vec3 bend = swellSlope;
-          ${kind === 'wall' ? 'bend = mix(bend, mosaicAxis * mosaicSlope.x + vec3(0.0, 0.0, mosaicSlope.y), mosaic);' : ''}
+          // Honed by hand: flat to a few thousandths of slope.
+          vec3 bend = gardenSwell(vGardenWorld * 5.0).yzw * 0.007;
+          float near = 1.0 - smoothstep(0.0015, 0.005, stonePixel);
+          if (near > 0.0) bend += gardenSwell(vGardenWorld * 120.0).yzw * 0.018 * near * (1.0 - stoneInlay);
           normal = normalize(normal - mat3(viewMatrix) * (bend - stoneNormal * dot(bend, stoneNormal)));
         }`)
-      .replace('#include <clearcoat_normal_fragment_begin>', `#include <clearcoat_normal_fragment_begin>
-        #ifdef USE_CLEARCOAT
-          clearcoatNormal = normal;
-        #endif`)
       .replace('#include <lights_physical_fragment>', SPECULAR_AA_GLSL)
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
         {
-          // Glaze that looks down mirrors the basin beside it, not the distant
+          // Stone that looks down mirrors the basin beside it, not the distant
           // ground: bright, and of its own colour.
           float down = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix).z;
           vec3 beside = iblIrradiance * RECIPROCAL_PI;
@@ -421,9 +461,6 @@ export function createCeramicMaterial(uniforms: GardenUniforms, kind: 'wall' | '
           beside *= diffuseColor.rgb;
           float basin = 1.0 - smoothstep(-0.2, 0.2, down);
           radiance = mix(radiance, beside, basin);
-          #ifdef USE_CLEARCOAT
-            clearcoatRadiance = mix(clearcoatRadiance, beside, basin);
-          #endif
         }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         ${kind === 'bed' ? /* glsl */ `
@@ -451,7 +488,7 @@ export function createCeramicMaterial(uniforms: GardenUniforms, kind: 'wall' | '
         reflectedLight.indirectSpecular *= mix(1.0, gardenAo, 0.7);
       `)
   }
-  material.customProgramCacheKey = () => `garden-ceramic-${kind}-v16`
+  material.customProgramCacheKey = () => `garden-stone-${kind}-v1`
   return writeHeight(material)
 }
 

@@ -11,7 +11,7 @@ import { sceneColorFor } from './post'
 import { CinematicDirector, frontCell, type FrontCells } from './cinematic'
 import { GardenFloaters } from './floaters3d'
 import type { Listener } from './sound'
-import { createCeramicMaterial, createGardenUniforms, createGlazeUniforms, createWallDepthMaterial, createWaterMaterial, writeHeight, type GardenUniforms } from './materials'
+import { createAgedMaterial, createStoneMaterial, createGardenUniforms, createStoneUniforms, createWallDepthMaterial, createWaterMaterial, writeHeight, type GardenUniforms } from './materials'
 import { shoreField } from './shore'
 import { buildBedSurface, buildWaterSurface } from './surfaceMesh'
 import { GardenShadows } from './shadows'
@@ -27,22 +27,29 @@ import { PROFILE_SAMPLES, transportEdges, type GardenSnapshot } from './simulati
 import { NO_WATER, surfacePlan } from './physics/surface'
 import { resample } from './geometry'
 
-interface Glaze {
-  /** Body colour of walls and spouts, and the tint the glaze takes where it pools. */
-  glaze: string; pool: string
+interface Finish {
+  /** Body colour of walls and spouts, and of the layers that run through it. */
+  stone: string; vein: string
   bed: string
-  /** Waterline mosaic: main tile, its deep and light neighbours. */
-  accent: [main: string, deep: string, light: string]
-  roughness: number; clearcoat: number; clearcoatRoughness: number; sheen: number
+  /** The line of metal above the water. */
+  inlay: string
+  roughness: number
+  /** How strongly it shows its layers, its open pores and its crystals. */
+  character: readonly [strata: number, pores: number, crystals: number]
 }
 
-/** Glaze recipes per collection colour: real ceramic tones, not flat plastic, each with one accent. */
-export const GARDEN_GLAZES: Record<WaterTheme, Glaze> = {
-  porcelain: { glaze: '#f3f0ea', pool: '#dbe7ea', bed: '#eef5f3', accent: ['#24539c', '#163872', '#7da4d2'], roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, sheen: 0 },
-  glacier: { glaze: '#b4d2df', pool: '#a9cfe2', bed: '#e6f1f4', accent: ['#2b7f9f', '#1f6684', '#9fcbd9'], roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.04, sheen: 0.1 },
-  terrace: { glaze: '#c4775a', pool: '#c98b73', bed: '#ecd3bd', accent: ['#2a9496', '#1d777c', '#c4ceb0'], roughness: 0.58, clearcoat: 0.22, clearcoatRoughness: 0.32, sheen: 0.3 },
-  sage: { glaze: '#a3bfa4', pool: '#8fb69c', bed: '#e8f0e6', accent: ['#3d7d65', '#2c6652', '#c3cba4'], roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.06, sheen: 0.15 },
-  basalt: { glaze: '#3f5c94', pool: '#4b63a8', bed: '#dfe6ef', accent: ['#d9a441', '#a8742a', '#f2e4c0'], roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.05, sheen: 0.1 },
+/** One stone per collection colour: honed, matt, each with one metal. */
+export const GARDEN_STONES: Record<WaterTheme, Finish> = {
+  // Travertine.
+  porcelain: { stone: '#dccfb9', vein: '#b69b77', bed: '#cfc6b4', inlay: '#a98a5c', roughness: 0.6, character: [1, 1, 0.2] },
+  // Blue limestone.
+  glacier: { stone: '#b7b9b7', vein: '#8b9091', bed: '#c3c9c7', inlay: '#c3beb2', roughness: 0.56, character: [1, 0.35, 0.5] },
+  // Red sandstone.
+  terrace: { stone: '#b69d88', vein: '#8f6f5a', bed: '#cbbca8', inlay: '#b87c58', roughness: 0.72, character: [1, 0.3, 0.4] },
+  // Green slate.
+  sage: { stone: '#9b9f93', vein: '#72786c', bed: '#c0c3b7', inlay: '#b39a6a', roughness: 0.55, character: [1, 0.15, 0.5] },
+  // Basalt.
+  basalt: { stone: '#6b6b69', vein: '#4a4a49', bed: '#a3a5a1', inlay: '#c09a5c', roughness: 0.5, character: [0.8, 0.6, 1] },
 }
 
 interface Mood {
@@ -66,7 +73,7 @@ const LIGHTING: Record<WaterLight, Mood> = {
 }
 
 /**
- * An authored water garden: glazed ceramic labyrinth basins, pools at their
+ * An authored water garden: honed stone labyrinth basins, pools at their
  * simulated levels, falls and spray driven by the simulated discharge, set
  * into a planted island on a studio floor, under a daylight sky.
  */
@@ -110,7 +117,7 @@ export class GardenPresentation3D {
   private shadowStale = false
   private readonly sun = new THREE.DirectionalLight(0xfff4e2, 3)
   private readonly shadows = new GardenShadows()
-  private readonly glaze = createGlazeUniforms()
+  private readonly stone = createStoneUniforms()
   private readonly center: THREE.Vector3
   private readonly extent: THREE.Vector3
   /** The overview frames the whole island: its middle and size in the default view's plane. */
@@ -176,9 +183,9 @@ export class GardenPresentation3D {
     const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(new SurfaceTrackball().orientation)
     this.director = new CinematicDirector(this.center, this.extent, Math.atan2(facing.y, facing.x), sights)
 
-    this.wallMaterial = createCeramicMaterial(this.uniforms, 'wall', this.glaze)
-    this.bedMaterial = createCeramicMaterial(this.uniforms, 'bed', this.glaze)
-    this.trimMaterial = createCeramicMaterial(this.uniforms, 'trim', this.glaze)
+    this.wallMaterial = createStoneMaterial(this.uniforms, 'wall', this.stone)
+    this.bedMaterial = createStoneMaterial(this.uniforms, 'bed', this.stone)
+    this.trimMaterial = createStoneMaterial(this.uniforms, 'trim', this.stone)
     this.waterMaterial = createWaterMaterial(this.uniforms)
     this.terrain = gardenTerrain(layout)
     this.landscape = new GardenLandscape(layout, this.terrain)
@@ -195,14 +202,14 @@ export class GardenPresentation3D {
       this.content.add(result)
       return result
     }
-    const walls = mesh(solids.walls, this.wallMaterial, 'garden-glazed-walls')
+    const walls = mesh(solids.walls, this.wallMaterial, 'garden-stone-walls')
     walls.customDepthMaterial = wallDepth
     walls.frustumCulled = false
     // Beds follow the physics exactly: the rill slopes and step crests the
     // water actually runs over.
     solids.beds.dispose()
     const surface = surfacePlan(layout)
-    mesh(buildBedSurface(layout, surface, shore), this.bedMaterial, 'garden-glazed-beds', false)
+    mesh(buildBedSurface(layout, surface, shore), this.bedMaterial, 'garden-stone-beds', false)
     const { grid: sg } = surface
     this.surfaceData = new Uint16Array(sg.width * sg.height * 4)
     this.surfaceTexture = new THREE.DataTexture(this.surfaceData, sg.width, sg.height, THREE.RGBAFormat, THREE.HalfFloatType)
@@ -222,7 +229,7 @@ export class GardenPresentation3D {
     this.uniforms.uOwner.value = owner
     mesh(solids.trim, this.trimMaterial, 'garden-spouts-and-tower')
     if (solids.planterSoil) mesh(solids.planterSoil, this.soilMaterial, 'garden-planter-soil', false)
-    const brass = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0xd4b780, metalness: 1, roughness: 0.34, envMapIntensity: 1.1 }))
+    const brass = createAgedMaterial('#bb9f6e', '#957b51', { metalness: 1, roughness: 0.38 })
     const opening = writeHeight(new THREE.MeshBasicMaterial({ color: 0x0b1416, side: THREE.DoubleSide }))
     this.materials.push(brass, opening)
     mesh(solids.brass, brass, 'garden-brass-pipe-and-drains')
@@ -300,22 +307,13 @@ export class GardenPresentation3D {
   setLook(next: Partial<WaterLook>): void {
     if (this.disposed) return
     this.look = normalizeWaterLook(next, this.look)
-    const glaze = GARDEN_GLAZES[this.look.theme] ?? GARDEN_GLAZES.porcelain
-    for (const material of [this.wallMaterial, this.trimMaterial]) {
-      material.color.set(this.look.wallColor ?? glaze.glaze)
-      material.roughness = glaze.roughness
-      material.clearcoat = glaze.clearcoat
-      material.clearcoatRoughness = glaze.clearcoatRoughness
-      material.sheen = glaze.sheen
-    }
-    const [main, deep, light] = glaze.accent
-    this.glaze.uAccent.value.set(main); this.glaze.uAccentDeep.value.set(deep); this.glaze.uAccentLight.value.set(light)
-    // The glaze's own tint where it runs thick, relative to its body colour.
-    const body = new THREE.Color(glaze.glaze), pooled = new THREE.Color(glaze.pool)
-    this.glaze.uGlazePool.value.setRGB(pooled.r / body.r, pooled.g / body.g, pooled.b / body.b)
-    this.bedMaterial.color.set(glaze.bed)
-    this.bedMaterial.roughness = Math.min(0.7, glaze.roughness + 0.08)
-    this.bedMaterial.clearcoat = glaze.clearcoat * 0.55
+    const finish = GARDEN_STONES[this.look.theme] ?? GARDEN_STONES.porcelain, body = new THREE.Color(finish.stone), vein = new THREE.Color(finish.vein)
+    for (const material of [this.wallMaterial, this.trimMaterial]) { material.color.set(this.look.wallColor ?? finish.stone); material.roughness = finish.roughness }
+    this.stone.uVein.value.setRGB(vein.r / body.r, vein.g / body.g, vein.b / body.b)
+    this.stone.uInlay.value.set(finish.inlay)
+    this.stone.uStone.value.set(...finish.character)
+    this.bedMaterial.color.set(finish.bed)
+    this.bedMaterial.roughness = Math.min(0.75, finish.roughness + 0.05)
     this.uniforms.uWallScale.value = 1 + Math.max(0, this.look.wallHeight - 1) * 0.8
     const mood = LIGHTING[this.look.light]
     const direction = new THREE.Vector3(...mood.sun).normalize()
@@ -386,8 +384,9 @@ export class GardenPresentation3D {
       water.attenuationColor.set('#e4f4f1')
       water.attenuationDistance = 2.2 + (1 - opacity) * 3
     } else if (appearance.profile === 'aqua') {
-      water.attenuationColor.set('#23bccb')
-      water.attenuationDistance = 0.5 + (1 - opacity) * 1.1
+      // Spring water over pale stone, not dye.
+      water.attenuationColor.set('#69aaa4')
+      water.attenuationDistance = 0.6 + (1 - opacity) * 1.2
     } else {
       water.attenuationColor.set(appearance.color).lerp(new THREE.Color(0xffffff), 0.18)
       water.attenuationDistance = 0.3 + (1 - opacity) * 1.1

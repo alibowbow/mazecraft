@@ -86,7 +86,6 @@
 .ws-material-grid button[aria-pressed=true] { border-color: #619e9a; background: #f0f5ee; }
 .ws-material-grid button > svg { position: absolute; right: 6px; top: 6px; color: var(--ws-accent); }
 .ws-material-grid i { display: block; width: 46px; height: 46px; border-radius: 13px; transform: rotate(-9deg); background: linear-gradient(140deg, #ffffff55, transparent 38%), var(--material-color); box-shadow: 3px 4px 0 color-mix(in srgb, var(--material-color), #000000 12%), 6px 8px 10px #5553411a; }
-.ws-material-grid i[data-material=glacier] { box-shadow: inset 1px 1px 0 #ffffff, inset -4px -4px 0 #78b8c644, 3px 5px 0 #91c9d644, 5px 8px 9px #94c2ce33; border: 1px solid #c4e6eb; }
 .ws-light-options { display: flex; flex-direction: column; gap: 10px; }
 .ws-light-options button { padding: 12px 10px; border: 1px solid #e3e4db; border-radius: 8px; display: flex; align-items: center; gap: 12px; text-align: left; }
 .ws-light-options button[aria-pressed=true] { border-color: #85ada3; background: #f1f5ed; }
