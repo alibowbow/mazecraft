@@ -105,6 +105,8 @@ export function shoreField(layout: GardenLayout): ShoreField {
       const px = x0 + (i + 0.5) * cell - ax, py = y0 + (j + 0.5) * cell - ay
       const along = px * nx + py * ny, across = Math.abs(px * ny - py * nx)
       if (across > reach || along < -SHORE_REACH || along > rim * 1.5) continue
+      // Beside the opening a wall may run on at a slant: that is still the pool's.
+      if (along > 0 && across > edge.width / 2 && data[o] > 0) continue
       data[o + 2] = Math.min(data[o + 2], -along)
       if (along > 0) data[o + 1] = NO_LINE
     }

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { bowlDepth, BOWL_RADIUS, CHANNEL_SIDE, mouthAt, sourcePlan } from './geometry'
 import type { GardenLayout } from './layout'
 import type { Vec2 } from './polygon'
 import { sampleShore, shoreVessel, type ShoreField } from './shore'
@@ -13,6 +14,10 @@ export const WATER_TUCK = 0.045
 const MESH_STEP = 0.055
 /** Water starts this far back under the water it carries on: their ripples differ by a hair, and a crack would show (m). */
 export const RIBBON_LAP = 0.03
+/** The water runs on this far into the cheeks that hold it (m). */
+const CHEEK_TUCK = 0.015
+/** The source bowl's water reaches into its rim (m, about the tower). */
+const BOWL_REACH = BOWL_RADIUS + CHEEK_TUCK
 
 /** Water carried from a pool, or from the source, over an open channel to its lip. */
 export interface WaterLip {
@@ -30,7 +35,7 @@ export interface WaterLip {
 /** Every open channel between a pool and a fall (or a chute), in a fixed order. */
 export function waterLips(layout: GardenLayout): WaterLip[] {
   const { source } = layout
-  const start: Vec2 = [source.tower[0] + source.direction[0] * 0.24, source.tower[1] + source.direction[1] * 0.24]
+  const start: Vec2 = [source.tower[0] + source.direction[0] * BOWL_REACH, source.tower[1] + source.direction[1] * BOWL_REACH]
   const lips: WaterLip[] = [{
     edge: -1, vessel: -1, start, direction: source.direction,
     length: Math.hypot(source.lip[0] - start[0], source.lip[1] - start[1]), width: source.width, crest: source.lipZ,
@@ -133,26 +138,86 @@ export function buildBedSurface(layout: GardenLayout, plan: SurfacePlan, shore: 
   return geometry
 }
 
+/** Strands across a spout's ribbon. */
+const ACROSS = 10
+/** Over this last stretch the water draws in to the width that falls from the lip (m). */
+const LIP_DRAW = 0.09
+
+/** How much wider than the channel a side of its water is made, `left` metres before the lip: hidden in the cheek, and no more than what falls at the lip itself. */
+function tucked(half: number, left: number): number {
+  const t = Math.min(1, Math.max(0, left / LIP_DRAW))
+  return CHEEK_TUCK + (0.002 - half * 0.01 - CHEEK_TUCK) * (1 - t * t * (3 - 2 * t))
+}
+
+/**
+ * The source's water: one sheet from the back of its bowl through the gutter
+ * to the lip, on the level its flow keeps in the gutter. Rings about the
+ * tower fill the bowl; the strands of the ribbon start on the outermost.
+ */
+function sourceSheet(layout: GardenLayout, lip: WaterLip, add: (at: Vec2, z: number, run: number, side: number, half: number, flow: Vec2) => number, index: number[]): void {
+  const { tower: [tx, ty], direction: [dx, dy] } = layout.source, plan = sourcePlan(layout.source), half = lip.width / 2 + CHEEK_TUCK
+  const mouth = Array.from({ length: ACROSS + 1 }, (_, j) => mouthAt(plan, BOWL_REACH, j / ACROSS * 2 - 1, CHEEK_TUCK))
+  /** Distance to the coping's inner face, as the shader reads it off a strand: 1 at the bank, 0 farther than the half width. */
+  const edge = (at: Vec2) => 1 - Math.min(half, Math.min(...plan.coping.map(([a, s]) => Math.hypot(a - at[0], s - at[1]))) - CHANNEL_SIDE / 2) / half
+  const point = ([along, side]: Vec2, run: number, [u, v]: Vec2) => add([tx + dx * along - dy * side, ty + dy * along + dx * side], lip.crest, run, edge([along, side]), half, [dx * u - dy * v, dy * u + dx * v])
+  // It wells up in the middle and turns into the gutter, faster and faster.
+  const drift = ([along, side]: Vec2): Vec2 => {
+    const r = Math.hypot(along, side) / BOWL_REACH, out = 0.35 * r * (1 - r * r), gather = Math.exp(-(((BOWL_REACH - along) / 0.2) ** 2 + (side / half) ** 4)) * 0.9 + 0.1
+    return [out * along / BOWL_REACH + gather, out * side / BOWL_REACH - gather * side * 0.6]
+  }
+  const turn = Math.atan2(mouth[ACROSS][1], mouth[ACROSS][0]), back = 32
+  const outer = [...mouth, ...Array.from({ length: back - 1 }, (_, k): Vec2 => { const a = turn + (Math.PI - turn) * 2 * (k + 1) / back; return [BOWL_REACH * Math.cos(a), BOWL_REACH * Math.sin(a)] })]
+  const n = outer.length, rings = 7, centre = point([0, 0], -bowlDepth(0), drift([0, 0]))
+  for (let r = 1; r <= rings; r++) outer.forEach(([a, s], i) => {
+    const at: Vec2 = [a * r / rings, s * r / rings], id = point(at, r === rings && i <= ACROSS ? 0 : -bowlDepth(BOWL_REACH * r / rings), drift(at)), next = centre + 1 + (r - 1) * n + (i + 1) % n
+    if (r === 1) index.push(centre, id, next)
+    else index.push(id - n, id, next, id - n, next, next - n)
+  })
+  // The gutter's strands go on from the ring's points in the mouth.
+  const reach = Math.hypot(layout.source.lip[0] - tx, layout.source.lip[1] - ty), along = Math.max(8, Math.ceil(lip.length / MESH_STEP))
+  let row = mouth.map((_, j) => centre + 1 + (rings - 1) * n + j)
+  for (let i = 1; i <= along; i++) {
+    const s = i / along
+    const next = mouth.map(([from], j) => {
+      const at = from + (reach - from) * s
+      return point([at, (j / ACROSS * 2 - 1) * (plan.half(at) + tucked(lip.width / 2, reach - at))], s, [1, 0])
+    })
+    // Cut both halves alike: the mouth bulges into the gutter between its corners.
+    for (let j = 0; j < ACROSS; j++) {
+      if (j * 2 >= ACROSS) index.push(row[j], next[j], next[j + 1], row[j], next[j + 1], row[j + 1])
+      else index.push(row[j], next[j], row[j + 1], row[j + 1], next[j], next[j + 1])
+    }
+    row = next
+  }
+}
+
 /**
  * The water: the same sheet over every pool, continued by a ribbon along each
  * spout. The shader stands it the simulated depth above the bed. Per vertex,
- * `aRibbon` holds run (0–1), side (-1–1), half width and lip + 1 (0 on pools),
+ * `aRibbon` holds run (0–1; in the source's bowl minus the depth of its dish
+ * below the lip, m), side (-1–1), half width and lip + 1 (0 on pools),
  * and `aRoot` where that strand of the ribbon leaves its pool, with its heading.
  */
 export function buildWaterSurface(layout: GardenLayout, plan: SurfacePlan, shore: ShoreField): THREE.BufferGeometry {
   const { positions, index, owners } = floorSheets(layout, plan, shore, WATER_TUCK + 0.02)
   const ribbon = new Array<number>(positions.length / 3 * 4).fill(0), root = new Array<number>(positions.length / 3 * 4).fill(0)
-  const across = 10
+  const across = ACROSS
   waterLips(layout).forEach((lip, k) => {
-    const along = Math.max(6, Math.ceil(lip.length / MESH_STEP)), half = lip.width / 2 + 0.015
+    if (lip.edge < 0) {
+      sourceSheet(layout, lip, ([x, y], z, run, side, half, flow) => {
+        positions.push(x, y, z); owners.push(0); ribbon.push(run, side, half, k + 1); root.push(x, y, ...flow)
+        return positions.length / 3 - 1
+      }, index)
+      return
+    }
+    const along = Math.max(6, Math.ceil(lip.length / MESH_STEP)), inner = lip.width / 2
     const [dx, dy] = lip.direction, base = positions.length / 3
     for (let i = 0; i <= along; i++) for (let j = 0; j <= across; j++) {
-      const s = i / along, side = j / across * 2 - 1
+      const s = i / along, side = j / across * 2 - 1, half = inner + tucked(inner, lip.length * (1 - s))
       const rx = lip.start[0] - dy * side * half, ry = lip.start[1] + dx * side * half
       // From the pool's own bed up to the crest, in step with the shader's draw-down: no ledge at the mouth.
       const t = Math.min(1, s / 0.85), draw = t * t * (3 - 2 * t)
-      const bed = lip.vessel < 0 ? lip.crest : bedHeight(plan, rx, ry, lip.vessel, lip.crest)
-      const run = i || lip.vessel < 0 ? lip.length * s : -RIBBON_LAP
+      const bed = bedHeight(plan, rx, ry, lip.vessel, lip.crest), run = i ? lip.length * s : -RIBBON_LAP
       positions.push(rx + dx * run, ry + dy * run, bed + (lip.crest - bed) * draw)
       owners.push(lip.vessel + 1)
       ribbon.push(s, side, half, k + 1)
