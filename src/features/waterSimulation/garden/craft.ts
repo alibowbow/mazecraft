@@ -250,12 +250,14 @@ function pondModule(ctx: BuildContext): Built {
   const radius = ({ small: 1.3, medium: 1.6, large: 1.9 } as const)[module.size]
   const h = cursor.heading, d = DIRS[h]
   const centre = along(cursor.landing, d, [0, 0], radius - 0.75, 0)
+  // A little beyond the middle: in a small pond a strong pour would strike it.
+  const isle = along(centre, d, [0, 0], 0.16, 0)
   const wallHeight = 0.7
   const floor = floorFor(ctx, wallHeight, 0.32, '연꽃 연못')
   const e = turnHeading(h, module.turn), dir = DIRS[e]
   const at = along(centre, dir, [0, 0], radius, 0)
   const vessel = roundBasin(name(ctx, 'pond'), centre, radius, floor, wallHeight, 0.4, {
-    islands: [circle(centre[0], centre[1], 0.34, 48)], planters: [centre],
+    islands: [circle(isle[0], isle[1], 0.34, 48)], planters: [isle],
     spouts: [{ at, direction: dir, width: 0.6, crest: 0.2, length: ctx.spoutLength, device: spoutDevice(module.exit) }],
   })
   return { vessels: [vessel], next: spoutExit(ctx, at, dir, 0.4, floor + 0.2, e), boxes: [boxOf(vessel.outline, 0.2)], top: floor + wallHeight }

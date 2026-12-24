@@ -90,11 +90,11 @@ function streamRim(line: readonly Vec2[], half: number): Ring {
     const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1])
     return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l] as Vec2
   })
-  // Round the head fully and the corners of the mouth a little.
+  // Round the head, but keep it broad enough for the spout above, and the corners of the mouth a little.
   let length = 0
   const walked = line.map((p, i) => (length += i ? Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) : 0))
   const corner = (d: number, r: number) => d >= r ? half : half - r + Math.sqrt(Math.max(0, r * r - (r - d) ** 2))
-  const width = walked.map(d => Math.min(corner(d, half * 0.97), corner(length - d, half * 0.36)))
+  const width = walked.map(d => Math.min(corner(d, half * 0.65), corner(length - d, half * 0.36)))
   const left = line.map(([x, y], i) => [x + normals[i][0] * width[i], y + normals[i][1] * width[i]] as Vec2)
   const right = line.map(([x, y], i) => [x - normals[i][0] * width[i], y - normals[i][1] * width[i]] as Vec2)
   return [...right, ...left.reverse()]
@@ -178,6 +178,8 @@ function atelier(): GardenDesign {
   const steps = [4, 8, 12, 16, 19, 23, 27, 32].filter(k => k < route.length)
   const crest = (k: number) => 0.32 - drop * k
   const spout = { at: maze.vertex(5, 0), direction: [0, -1] as Vec2 }, heart = maze.vertex(3, 3)
+  // Off the middle of its cell: the rounded corner reaches in under the lip.
+  const [sx, sy] = maze.center(entry), spring: Vec2 = [sx + 0.2, sy - 0.1]
   const court = basin({
     name: 'porcelain-court', floor, wallHeight: height, outline: latticeRim(maze, 0.95), walls: maze.walls,
     islands: [circle(heart[0], heart[1], 0.52, 72)],
@@ -204,7 +206,7 @@ function atelier(): GardenDesign {
     const t = k / 89, a = start + sweep * t, ease = Math.min(1, t * 5), r = cup + 0.13 + (turnRadius - cup - 0.13) * ease * (2 - ease)
     return polar(tower, r, a)
   })
-  const pond: Vec2 = [tower[0] + 2.9, tower[1] - turnRadius + 0.1]
+  const pond: Vec2 = [tower[0] + 2.84, tower[1] - turnRadius + 0.1]
   const chute = falling([...spiral, [tower[0] + 0.7, tower[1] - turnRadius], [tower[0] + 1.42, tower[1] - turnRadius]], top, low)
   const tank = roundBasin('head-tank', tower, cup, cupFloor, 0.6, 0.24, {
     chutes: [{ at: polar(tower, cup, start), direction: [-1, 0], width: 0.5, crest: 0.1, path: chute }],
@@ -213,7 +215,7 @@ function atelier(): GardenDesign {
   return {
     id: 'atelier',
     vessels: [court, canal, tank, lotusPond(pondRim, [pond[0] + 0.6, pond[1]])],
-    source: source(maze.center(entry), [-1.7, 0.35], floor + height + 0.32),
+    source: source(spring, [-1.7, 0.35], floor + height + 0.32),
     plants: [
       { kind: 'pine', at: heart, scale: 0.9, z: floor + height - 0.03 },
       { kind: 'lotus', at: [pond[0] + 0.35, pond[1] + 0.45], scale: 1, z: 0.18 },
@@ -272,7 +274,7 @@ function cascade(): GardenDesign {
   // The last terrace is a cistern: a bell siphon gathers the stream and
   // lets it go in one long breath into the pond.
   const bell: Vec2 = [1.0, -3.6], cisternFloor = 0.66, cisternTop = cisternFloor + 0.5
-  const cisternShape = blob(1.4, -3.55, 1.52, 1.04, [[2, 0.04, 0.5], [3, 0.04, 2.6]])
+  const cisternShape = blob(1.5, -3.55, 1.52, 1.04, [[2, 0.04, 0.5], [3, 0.04, 2.6]])
   const cistern = basin({
     name: 'siphon-cistern', floor: cisternFloor, wallHeight: 0.5, outline: nestled(cisternShape, above!),
     siphons: [{
@@ -307,9 +309,9 @@ function split(): GardenDesign {
   // and comes back to the middle in front, where a keel parts the streams.
   const bow = Array.from({ length: 60 }, (_, k): Vec2 => {
     const t = -1 + 2 * k / 59
-    return [t * 1.72, 4.95 - 0.42 * t * t]
+    return [t * 1.72, 4.86 - 0.42 * t * t]
   })
-  const keel: Vec2[] = [[0, 4.95], rimPoint(topRim, [0, 4.55], [0, -1])]
+  const keel: Vec2[] = [[0, 4.86], rimPoint(topRim, [0, 4.55], [0, -1])]
   const vessels: VesselSpec[] = []
   const chutes = [-1, 1].map(side => {
     const at = rimPoint(topRim, [side * 0.78, 4.55], [0, -1])
@@ -317,7 +319,7 @@ function split(): GardenDesign {
     const centre: Vec2 = [3.05, 1.05], radius = 1.08
     const lead = spline([[0.78, at[1] - 0.2], [0.95, at[1] - 0.62], [1.75, 2.42], [centre[0] - 0.25, centre[1] + radius + 0.02], [centre[0], centre[1] + radius]] as Vec2[])
     const turns = Array.from({ length: 100 }, (_, k) => polar(centre, radius, Math.PI / 2 - TAU * 1.25 * (k + 1) / 100))
-    const plan = [...lead, ...turns, [centre[0] + radius, centre[1] - 0.6], [centre[0] + radius, centre[1] - 1.18]] as Vec2[]
+    const plan = [...lead, ...turns, [centre[0] + radius, centre[1] - 0.6], [centre[0] + radius, centre[1] - 1.25]] as Vec2[]
     return { at, direction: [0, -1] as Vec2, width: 0.5, crest: 0.1, path: falling(mirror(plan, side), topFloor + 0.1, 1.72) }
   })
   vessels.push(basin({
@@ -329,10 +331,11 @@ function split(): GardenDesign {
   for (const side of [-1, 1]) {
     const c: Vec2 = [3.95, -1.35], rim = blob(c[0], c[1], 1.5, 1.42)
     const scroll = Array.from({ length: 70 }, (_, k) => polar(c, 1.48 - 1.24 * Math.pow(k / 69, 0.42), 2.85 + k / 69 * Math.PI * 1.45))
-    const direction: Vec2 = [-Math.SQRT1_2, -Math.SQRT1_2]
+    // Square to the pool's rim, so that the whole lip hangs clear of it.
+    const heading = -Math.PI * 0.71, direction = polar([0, 0], 1, heading)
     vessels.push(basin({
       name: side < 0 ? 'west-volute' : 'east-volute', floor: sideFloor, wallHeight: 0.46, outline: mirror(rim, side), walls: [{ points: mirror(scroll, side) }],
-      spouts: [{ at: mirror([polar(c, 1.46, -Math.PI * 0.75)], side)[0], direction: [direction[0] * side, direction[1]], width: 0.6, crest: 0.06, length: 0.5, device: 'wheel' }],
+      spouts: [{ at: mirror([polar(c, 1.46, heading)], side)[0], direction: [direction[0] * side, direction[1]], width: 0.6, crest: 0.06, length: 0.5, device: 'wheel' }],
     }))
   }
   // The mirror pool: two arms bring the streams round to the middle.
@@ -344,16 +347,16 @@ function split(): GardenDesign {
     islands: [circle(0, -3.45, 0.5, 72)],
     spouts: [{ at: front, direction: [0, -1], width: 1.1, crest: 0.08, length: 0.42 }],
   }))
-  const pond = blob(0, front[1] - 1.45, 1.75, 1.0, [[2, 0.03, 0]])
-  vessels.push(lotusPond(pond, [0, front[1] - 1.7], 0.34))
+  const pond = nestled(blob(0, front[1] - 1.25, 1.75, 1.0, [[2, 0.03, 0]]), poolRim)
+  vessels.push(lotusPond(pond, [0, front[1] - 1.5], 0.34))
   return turned({
     id: 'split', vessels,
-    source: source([0, 5.42], [0, 1.75], topFloor + 0.5 + 0.32, 0.42),
+    source: source([0, 5.44], [0, 1.75], topFloor + 0.5 + 0.32, 0.42),
     plants: [
       { kind: 'maple', at: [0, -3.45], scale: 1.0, z: poolFloor + 0.42 },
       { kind: 'cypress', at: [-3.05, 1.05], scale: 1.25 }, { kind: 'cypress', at: [3.05, 1.05], scale: 1.25 },
       { kind: 'cypress', at: [-3.9, 4.6], scale: 1.5 }, { kind: 'cypress', at: [3.9, 4.6], scale: 1.5 },
-      { kind: 'lotus', at: [-0.95, front[1] - 1.35], scale: 0.9, z: 0.18 }, { kind: 'lotus', at: [0.95, front[1] - 1.35], scale: 0.9, z: 0.18 },
+      { kind: 'lotus', at: [-0.95, front[1] - 1.2], scale: 0.9, z: 0.18 }, { kind: 'lotus', at: [0.95, front[1] - 1.2], scale: 0.9, z: 0.18 },
       { kind: 'lantern', at: [-2.7, -6.9], scale: 1 }, { kind: 'lantern', at: [2.7, -6.9], scale: 1 },
       { kind: 'flowers', at: [-1.1, 0.4], scale: 1 }, { kind: 'flowers', at: [1.1, 0.4], scale: 1 },
       { kind: 'grass', at: [-5.6, -3.4], scale: 1 }, { kind: 'grass', at: [5.6, -3.4], scale: 1 },
@@ -361,7 +364,7 @@ function split(): GardenDesign {
     ],
     landscape: {
       hill: 0.8, patches: [{ kind: 'gravel', outline: blob(0, 0.1, 1.55, 1.15) }],
-      paths: [[[-3.6, -6.2], [-2.6, -7.6], [-1.0, -8.3], [1.0, -8.3], [2.6, -7.6], [3.6, -6.2]]],
+      paths: [[[-3.6, -6.2], [-2.6, -7.6], [-1.0, -8.4], [1.0, -8.4], [2.6, -7.6], [3.6, -6.2]]],
     },
   }, VIEW_TURN)
 }
@@ -384,7 +387,7 @@ function serpentine(): GardenDesign {
   const lengths: number[] = []
   course.reduce((sum, p, k) => (lengths[k] = sum + (k ? Math.hypot(p[0] - course[k - 1][0], p[1] - course[k - 1][1]) : 0)), 0)
   const total = lengths[lengths.length - 1], index = (s: number) => lengths.findIndex(l => l >= s)
-  const cuts = [0, total * 0.36, total * 0.69, total], floors = [1.98, 1.36, 0.74], gap = 0.4
+  const cuts = [0, total * 0.345, total * 0.7, total], floors = [1.98, 1.36, 0.74], gap = 0.4
   const reaches = floors.map((floor, k) => {
     const line = course.slice(index(cuts[k] + (k ? gap / 2 : 0)), index(cuts[k + 1] - (k < 2 ? gap / 2 : 0)) + 1)
     const n = line.length, end = line[n - 1], before = line[n - 3], l = Math.hypot(end[0] - before[0], end[1] - before[1])
@@ -393,7 +396,7 @@ function serpentine(): GardenDesign {
       name: `ribbon-${k + 1}`, floor, wallHeight: height, outline: streamRim(line, half),
       sills: steps.map((at, s) => ({ points: acrossStream(line, at, half), crest: 0.15 - 0.06 * s, wheel: (s + k) % 2 === 0 })),
       floors: steps.map((at, s) => ({ seed: line[Math.min(n - 4, at + 12)], offset: -0.06 * (s + 1) })),
-      spouts: [{ at: end, direction: [(end[0] - before[0]) / l, (end[1] - before[1]) / l], width: 0.72, crest: 0.03, length: 0.42 + (k === 2 ? 0.12 : 0) }],
+      spouts: [{ at: end, direction: [(end[0] - before[0]) / l, (end[1] - before[1]) / l], width: 0.72, crest: 0.03, length: 0.47 + (k === 2 ? 0.07 : 0) }],
     })
   })
   // The screw stands beside the bends and lifts the brook back up the hill.
@@ -406,7 +409,7 @@ function serpentine(): GardenDesign {
     [1.4, -0.4], [2.6, -1.9], [3.0, -3.4],
   ] as Vec2[]), headZ - 0.3, 1.32, 0.45, 1.98)
   const sump = basin({
-    name: 'screw-sump', floor: 0.05, wallHeight: 0.5, outline: blob(foot[0] + 0.85, foot[1] - 0.05, 1.95, 1.05, [[2, 0.04, 0.3]]),
+    name: 'screw-sump', floor: 0.05, wallHeight: 0.5, outline: blob(foot[0] + 0.98, last[1] - 0.1, 1.95, 1.05, [[2, 0.03, 0.3], [3, 0.03, Math.PI]]),
     lifts: [{ kind: 'screw', center: foot, direction: [0, 1], radius: 0.3, hub, width: 0.6, length: screwLength, incline, path: flight }],
   })
   const pond: Vec2 = [2.6, -4.4], pondRim = blob(pond[0], pond[1], 2.2, 1.35, [[2, 0.05, 2.4], [3, 0.05, 0.4]])
@@ -417,7 +420,7 @@ function serpentine(): GardenDesign {
       { kind: 'olive', at: [4.9, 5.6], scale: 1.6 }, { kind: 'maple', at: [-0.9, 2.25], scale: 0.85 }, { kind: 'pine', at: [5.4, 1.6], scale: 1.1 },
       { kind: 'lotus', at: [3.5, -4.1], scale: 1, z: 0.18 }, { kind: 'lotus', at: [2.4, -5.1], scale: 0.8, z: 0.18 },
       { kind: 'lantern', at: [-0.6, -3.4], scale: 1 }, { kind: 'grass', at: [-1.6, -3.7], scale: 1 }, { kind: 'grass', at: [5.2, -2.4], scale: 1.1 },
-      { kind: 'flowers', at: [-2.6, -4.2], scale: 1 }, { kind: 'flowers', at: [1.2, 4.4], scale: 0.9 }, { kind: 'stones', at: [-0.2, -5.2], scale: 1 },
+      { kind: 'flowers', at: [-2.6, -4.2], scale: 1 }, { kind: 'flowers', at: [1.75, 4.45], scale: 0.9 }, { kind: 'stones', at: [-0.2, -5.2], scale: 1 },
       { kind: 'rosemary', at: [-6.2, 2.6], scale: 1.1 }, { kind: 'fern', at: [5.0, 3.4], scale: 1 },
     ],
     landscape: { hill: 0.6, paths: [[[-3.6, -4.6], [-2.4, -5.2], [-1.2, -4.9], [-0.3, -4.2]]] },
@@ -432,10 +435,10 @@ function waterGarden(): GardenDesign {
   const third = (k: number) => front + Math.PI + k * TAU / 3
   // Tier 1: the fountain bowl. Its spring rises in the middle and leaves by
   // three lips; three short fins send it round before it can.
-  const crownFloor = 2.34, crown = 1.16
+  const crownFloor = 2.34, crownHeight = 0.38, crown = 1.19
   const bowl = basin({
-    name: 'fountain-bowl', floor: crownFloor, wallHeight: 0.42, rimWidth: 0.28, outline: circle(...o, crown, 120), islands: [circle(...o, 0.4, 60)],
-    spouts: [0, 1, 2].map(k => ({ at: polar(o, crown, third(k)), direction: polar([0, 0], 1, third(k)), width: 0.42, crest: 0.07, length: 0.2 })),
+    name: 'fountain-bowl', floor: crownFloor, wallHeight: crownHeight, rimWidth: 0.28, outline: circle(...o, crown, 120), islands: [circle(...o, 0.4, 60)],
+    spouts: [0, 1, 2].map(k => ({ at: polar(o, crown, third(k)), direction: polar([0, 0], 1, third(k)), width: 0.42, crest: 0.07, length: 0.17 })),
   })
   // Tier 2: a ring in two lanes. Each stream lands in the inner lane, runs
   // to a gate half-way to the next one and doubles back along the outer.
@@ -473,12 +476,12 @@ function waterGarden(): GardenDesign {
     floors: [{ seed: polar(o, 4.6, front + Math.PI), offset: -0.06 }, { seed: polar(o, 4.6, front), offset: -0.13 }],
     spouts: [{ at: polar(o, petalFoot + 0.33, front), direction: [0, -1], width: 1.1, crest: 0.02, length: 0.42 }],
   })
-  const pondY = -petalFoot - 0.33 - 1.55
-  const column: Vec2 = o, landing = polar(o, 0.82, front)
+  const pondY = -petalFoot - 0.33 - 1.27
+  const column: Vec2 = o
   return turned({
     id: 'garden',
-    vessels: [bowl, ring, moat, lotusPond(blob(0, pondY, 1.8, 1.0, [[2, 0.03, 0]]), [0, pondY - 0.2], 0.38)],
-    source: { tower: column, lip: polar(o, 0.82 - SOURCE_THROW, front), lipZ: crownFloor + 0.42 + 0.32, width: 0.34, round: true },
+    vessels: [bowl, ring, moat, lotusPond(nestled(blob(0, pondY, 1.8, 1.0, [[2, 0.03, 0]]), moatRim), [0, pondY - 0.2], 0.38)],
+    source: { tower: column, lip: polar(o, 0.8 - SOURCE_THROW, front), lipZ: crownFloor + crownHeight + 0.24, width: 0.54, round: true },
     plants: [
       { kind: 'lotus', at: polar(o, 4.62, front + 0.7), scale: 0.8, z: moatFloor + 0.14 }, { kind: 'lotus', at: polar(o, 4.62, front - 0.7), scale: 0.8, z: moatFloor + 0.14 },
       { kind: 'lotus', at: polar(o, 4.62, front + 1.7), scale: 0.9, z: moatFloor + 0.14 }, { kind: 'lotus', at: polar(o, 4.62, front - 1.7), scale: 0.9, z: moatFloor + 0.14 },
