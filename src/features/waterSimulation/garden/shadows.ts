@@ -16,6 +16,8 @@ export class GardenShadows {
   private readonly materials = new WeakSet<THREE.Material>()
   private readonly scale = { value: new THREE.Vector3(1, 1, 1) }
   private readonly softness = { value: 0.08 }
+  /** For slow devices: one small fixed kernel, neither searching for covers nor widening. */
+  readonly simple = { value: false }
 
   /** Follow the light's fitted shadow camera; `softness` is penumbra radius per metre of separation. */
   update(light: THREE.DirectionalLight, softness: number): void {
@@ -37,9 +39,10 @@ export class GardenShadows {
           compile.call(material, shader, renderer)
           shader.uniforms.uSunShadowScale = this.scale
           shader.uniforms.uSunSoftness = this.softness
+          shader.uniforms.uSunSimple = this.simple
           shader.fragmentShader = shader.fragmentShader.replace('#include <shadowmap_pars_fragment>', shadowChunk)
         }
-        material.customProgramCacheKey = () => `${key}:garden-sun-disc-v13`
+        material.customProgramCacheKey = () => `${key}:garden-sun-disc-v14`
       }
     })
   }
@@ -50,6 +53,7 @@ const baseChunk = THREE.ShaderChunk.shadowmap_pars_fragment
 const shadowChunk = baseChunk.slice(0, baseChunk.indexOf(signature)) + /* glsl */ `
   uniform vec3 uSunShadowScale;
   uniform float uSunSoftness;
+  uniform bool uSunSimple;
   // Widest penumbra (m): beyond it the shadow of a tall thing just stays soft.
   #define SUN_REACH 0.3
   // How far (as map depth) a cover must stand clear of the receiver's plane:
@@ -58,7 +62,7 @@ const shadowChunk = baseChunk.slice(0, baseChunk.indexOf(signature)) + /* glsl *
   #ifdef GARDEN_SIMPLE_SHADOW
     #define SUN_HALF 2
   #else
-    #define SUN_HALF 4
+    #define SUN_HALF (uSunSimple ? 2 : 4)
   #endif
   // Share of the light that arrives through a round kernel, radius lattice
   // steps wide, of every stride-th texel.
@@ -123,6 +127,7 @@ const shadowChunk = baseChunk.slice(0, baseChunk.indexOf(signature)) + /* glsl *
     #ifdef GARDEN_SIMPLE_SHADOW
       return sunFilter(depths, size, p, slope, 0.06);
     #else
+      if (uSunSimple) return sunLattice(depths, size, p, slope, vec2(2.0), 1.0);
       return sunFilter(depths, size, p, slope, min(SUN_REACH, sunCover(depths, size, p, slope) * uSunSoftness * 1.35));
     #endif
   }

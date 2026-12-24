@@ -7,7 +7,7 @@ import type { GardenKey } from './index'
 import { gardenLayout, type GardenLayout } from './layout'
 import { FAR, gardenField } from './flowField'
 import { buildGardenSolids } from './geometry'
-import { sceneColorFor } from './post'
+import { sceneColorFor, type PostTier } from './post'
 import { CinematicDirector, frontCell, type FrontCells } from './cinematic'
 import { GardenFloaters } from './floaters3d'
 import type { Listener } from './sound'
@@ -351,6 +351,17 @@ export class GardenPresentation3D {
     this.applyBackdrop()
   }
 
+  /**
+   * Slow devices (tier 1 and below) get one small shadow kernel, and see the
+   * beds through the water in a picture of half the size: together most of
+   * what a frame costs.
+   */
+  setTier(tier: PostTier): void {
+    const light = tier <= 1
+    this.shadows.simple.value = light
+    this.renderer.transmissionResolutionScale = light ? 0.5 : 1
+  }
+
   private applyBackdrop(): void {
     const display = new THREE.Color(LIGHTING[this.look.light].background)
     if (this.postOutput) {
@@ -622,6 +633,7 @@ export class GardenPresentation3D {
     for (const uniform of [this.uniforms.uGardenField, this.uniforms.uShore, this.uniforms.uFoam, this.uniforms.uRipplesA, this.uniforms.uRipplesB, this.uniforms.uOwner]) uniform.value.dispose()
     this.surfaceTexture.dispose()
     this.environment?.dispose()
+    this.renderer.transmissionResolutionScale = 1
     this.sun.shadow.dispose()
     this.scene.clear()
   }

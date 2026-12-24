@@ -847,6 +847,7 @@ export class FreeSurfaceRenderer {
       if (this.presentation3d instanceof GardenPresentation3D) {
         this.ensurePost()
         this.presentation3d.setPostOutput(this.post !== null)
+        this.presentation3d.setTier(this.postTier ?? 0)
         const warming: Promise<void> = this.presentation3d.warmUp(this.post?.target ?? null).catch(() => undefined).then(() => {
           if (this.warming === warming) this.warming = null
           this.draw()
@@ -1075,6 +1076,7 @@ export class FreeSurfaceRenderer {
     this.post = null
     this.postTier = (this.postTier - 1) as PostTier
     this.ensurePost()
+    presentation.setTier(this.postTier)
     // Without post the scene is tone mapped straight to the screen.
     if (!this.post) presentation.setPostOutput(false)
   }

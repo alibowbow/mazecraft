@@ -12,8 +12,8 @@ import * as THREE from 'three'
  * Tiers trade cost for detail; the renderer steps down when frames run long.
  *   3: 4× MSAA, 16-sample AO, 5-level bloom
  *   2: 4× MSAA,  8-sample AO, 5-level bloom
- *   1: 2× MSAA, no AO,        4-level bloom
- *   0: post off (direct tone-mapped render)
+ *   1: 2× MSAA, no AO,        4-level bloom, small shadow kernel, half-size view through water
+ *   0: as 1, but post off (direct tone-mapped render)
  */
 export type PostTier = 0 | 1 | 2 | 3
 
