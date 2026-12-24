@@ -90,7 +90,7 @@ function slab(region: Region, bottom: number, top: number): THREE.BufferGeometry
 
 /** Channel cross-section above and below its bed; the inner half-width is added at build time. */
 export const CHANNEL_WALL = 0.14
-const CHANNEL_SIDE = 0.05
+export const CHANNEL_SIDE = 0.05
 export const CHANNEL_BOTTOM = 0.07
 
 const between = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
@@ -169,15 +169,15 @@ function arcPoints(cx: number, cy: number, r: number, from: number, to: number, 
   })
 }
 
-interface ChannelSection { half: number; wall?: number; bed?: number; inset?: number }
+interface ChannelSection { half: number; wall?: number; side?: number; bed?: number; inset?: number }
 
 /**
  * Section of an open channel as (side, up) about its bed, counter-clockwise:
- * round-topped cheeks, softly rounded inside and out. `inset` shrinks the
- * ceramic towards its own middle, to round off an end.
+ * round-topped cheeks, `side` thick, softly rounded inside and out. `inset`
+ * shrinks the ceramic towards its own middle, to round off an end.
  */
-function channelSection({ half, wall = CHANNEL_WALL, bed = 0, inset = 0 }: ChannelSection): [number, number][] {
-  const inner = half + inset, outer = half + CHANNEL_SIDE - inset, low = -CHANNEL_BOTTOM + inset, floor = bed - inset
+function channelSection({ half, wall = CHANNEL_WALL, side = CHANNEL_SIDE, bed = 0, inset = 0 }: ChannelSection): [number, number][] {
+  const inner = half + inset, outer = half + side - inset, low = -CHANNEL_BOTTOM + inset, floor = bed - inset
   const cheek = (outer - inner) / 2, top = wall - inset, foot = Math.min(0.075, (top - low) * 0.45), fillet = Math.min(0.035, Math.max(0.002, (top - floor) * 0.4))
   return [
     ...arcPoints(-inner - cheek, top - cheek, cheek, 0, Math.PI, 5),
@@ -191,11 +191,14 @@ function channelSection({ half, wall = CHANNEL_WALL, bed = 0, inset = 0 }: Chann
 
 interface Station { at: Vec3; tangent: Vec2; section: [number, number][] }
 
-/** Skin a row of like sections; both ends are closed flat. */
-function loft(stations: readonly Station[]): THREE.BufferGeometry {
-  const n = stations[0].section.length, positions: number[] = [], index: number[] = []
-  for (const { at, tangent, section } of stations) for (const [side, up] of section) positions.push(at[0] - tangent[1] * side, at[1] + tangent[0] * side, at[2] + up)
-  for (let k = 0; k + 1 < stations.length; k++) for (let i = 0; i < n; i++) {
+/**
+ * Skin over a row of rings, `n` points each, counter-clockwise when seen from
+ * behind; its ends stay open. `split` leaves out the face from the last point
+ * of a ring to its first: one that is buried, and would only darken the edges.
+ */
+function tube(positions: number[], n: number, split = false): THREE.BufferGeometry {
+  const index: number[] = []
+  for (let k = 0; (k + 2) * n * 3 <= positions.length; k++) for (let i = 0; i < (split ? n - 1 : n); i++) {
     const a = k * n + i, b = k * n + (i + 1) % n
     index.push(a, b, a + n, b, b + n, a + n)
   }
@@ -203,53 +206,78 @@ function loft(stations: readonly Station[]): THREE.BufferGeometry {
   skin.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   skin.setIndex(index)
   skin.computeVertexNormals()
-  const parts = [clean(skin)]
-  for (const end of [0, stations.length - 1]) {
-    const { at, tangent, section } = stations[end]
-    const cap: number[] = []
-    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(section.map(([x, y]) => new THREE.Vector2(x, y)), [])) {
-      for (const v of end ? [a, b, c] : [a, c, b]) cap.push(at[0] - tangent[1] * section[v][0], at[1] + tangent[0] * section[v][0], at[2] + section[v][1])
-    }
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(cap, 3))
-    geometry.computeVertexNormals()
-    parts.push(geometry)
-  }
+  return clean(skin)
+}
+
+/** The points of a section where it stands. */
+const standing = ({ at, tangent, section }: Station): Vec3[] => section.map(([side, up]) => [at[0] - tangent[1] * side, at[1] + tangent[0] * side, at[2] + up])
+
+/** A flat lid over a section, facing the way it is walked or back. */
+function lid(station: Station, forward: boolean): THREE.BufferGeometry {
+  const points = standing(station), geometry = new THREE.BufferGeometry()
+  const faces = THREE.ShapeUtils.triangulateShape(station.section.map(([x, y]) => new THREE.Vector2(x, y)), []).flatMap(([a, b, c]) => forward ? [a, b, c] : [a, c, b])
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(faces.flatMap(v => points[v]), 3))
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+function joined(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const merged = mergeGeometries(parts, false)!
   parts.forEach(part => part.dispose())
   return merged
 }
 
-/** Length over which an open end flares, and how far its nose curls beyond the lip. */
+/** Skin a row of like sections; both ends are closed flat. */
+function loft(stations: readonly Station[], split = false): THREE.BufferGeometry {
+  return joined([tube(stations.flatMap(standing).flat(), stations[0].section.length, split), lid(stations[0], false), lid(stations[stations.length - 1], true)])
+}
+
+/** Length over which an open end takes its shape, and how far its nose curls beyond the lip. */
 const FLARE = 0.42
 const NOSE = 0.045
+const NOSE_ROWS = [0.4, 0.72, 0.92, 1]
+/** Length over which a channel's bed eases up from its pool's floor (m): an upright edge would draw a dark line through the water. */
+const SILL_ROUND = 0.09
+
+/** A quarter of an ellipse: from 1 at 0, where it stands upright, down to 0 at 1, where it lies level. */
+const rounding = (t: number) => 1 - Math.sqrt(Math.max(0, 1 - (1 - Math.min(1, t)) ** 2))
 
 /**
- * An open channel along `points`. An open end flares gently, its cheeks ease
- * down and the bed curls over in a rounded nose the water leaves cleanly; a
- * closed start gets a back wall.
+ * The shape of an open end `past` its lip (m; negative before it). The cheeks
+ * hold the water up to the lip and draw in to just the width that falls from
+ * it, growing a little stouter on the outside; beyond it all curls over.
  */
-function channel(points: readonly Vec3[], half: number, options: { closed?: boolean; embedded?: number } = {}): THREE.BufferGeometry {
+function endShape(past: number, flare: number): { pinch: number; wall: number; side: number; inset: number; drop: number } {
+  const c = Math.min(1, Math.max(0, 1 + past / flare)), f = c * c * (3 - 2 * c), curl = past > 0 ? rounding(1 - past / NOSE) : 0
+  return { pinch: 0.01 * f, wall: CHANNEL_WALL + 0.01 - 0.013 * f - 0.05 * curl, side: CHANNEL_SIDE + 0.014 * f * f, inset: 0.021 * curl, drop: 0.62 * NOSE * curl }
+}
+
+/**
+ * An open channel along `points`, whose bed ends in a rounded nose the water
+ * leaves cleanly. A closed start gets a back wall; at an open one the bed
+ * eases up by `sill` from the pool's floor.
+ */
+function channel(points: readonly Vec3[], half: number, options: { closed?: boolean; embedded?: number; sill?: number } = {}): THREE.BufferGeometry {
   const t = tangents(points), stations: Station[] = []
   const walked = [0]
   for (let i = 1; i < points.length; i++) walked.push(walked[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]))
   const total = walked[walked.length - 1], flare = Math.min(FLARE, total * 0.6)
-  const ease = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c) }
   const ahead = (p: Vec3, d: Vec2, s: number, drop = 0): Vec3 => [p[0] + d[0] * s, p[1] + d[1] * s, p[2] - drop]
   if (options.closed) for (const [s, bed, inset] of [[0, CHANNEL_WALL - 0.012, 0.018], [0.012, CHANNEL_WALL - 0.002, 0.004], [0.045, CHANNEL_WALL - 0.002, 0.002], [0.062, CHANNEL_WALL - 0.03, 0]] as const) {
     stations.push({ at: ahead(points[0], t[0], s), tangent: t[0], section: channelSection({ half, bed, inset }) })
   }
+  const add = (at: Vec3, tangent: Vec2, past: number, bed = 0, tuck = 0) => {
+    const { pinch, wall, side, inset, drop } = endShape(past, flare)
+    stations.push({ at: ahead(at, tangent, Math.max(0, past), drop), tangent, section: channelSection({ half: (half - tuck) * (1 - pinch), wall, side, bed, inset }) })
+  }
+  // Inside a rim the cheeks stand a hair proud of the opening's sides.
+  const tuck = (s: number) => options.embedded && s < options.embedded ? 0.006 : 0
+  if (options.sill) for (const s of [0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85]) add(ahead(points[0], t[0], SILL_ROUND * s), t[0], -total, -options.sill * (1 - s) ** 2, tuck(0))
   points.forEach((p, i) => {
     if (options.closed && walked[i] < 0.075) { if (i === 0) stations.push({ at: ahead(p, t[0], 0.074), tangent: t[0], section: channelSection({ half }) }); return }
-    const f = ease((walked[i] - total + flare) / flare)
-    // Inside a rim the cheeks stand a hair proud of the opening's sides.
-    const tuck = options.embedded && walked[i] < options.embedded ? 0.006 : 0
-    stations.push({ at: p, tangent: t[i], section: channelSection({ half: half - tuck + 0.028 * f * f, wall: CHANNEL_WALL + 0.01 - 0.045 * f }) })
+    if (!options.sill || walked[i] >= SILL_ROUND) add(p, t[i], walked[i] - total, 0, tuck(walked[i]))
   })
-  const end = points[points.length - 1], direction = t[t.length - 1]
-  for (const [s, drop, inset] of [[0.4, 0.05, 0.002], [0.72, 0.2, 0.007], [0.92, 0.42, 0.014], [1, 0.62, 0.021]] as const) {
-    stations.push({ at: ahead(end, direction, NOSE * s, NOSE * drop), tangent: direction, section: channelSection({ half: half + 0.028, wall: CHANNEL_WALL - 0.035, inset }) })
-  }
+  for (const s of NOSE_ROWS) add(points[points.length - 1], t[t.length - 1], NOSE * s)
   return loft(stations)
 }
 
@@ -344,14 +372,131 @@ export interface GardenSolids {
   bowl: THREE.BufferGeometry
 }
 
-/** Radius of the water in the source bowl, and its height above the source lip. */
-const BOWL_RADIUS = 0.36
-const BOWL_LEVEL = 0.125
+/** Radius of the source bowl where water stands in it, and of the middle of its rim. */
+export const BOWL_RADIUS = 0.362
+const RIM_RADIUS = 0.396
+/** Radius of the bends in which the rim swings out into the gutter's cheeks. */
+const RIM_BEND = 0.11
+/** The bowl's own dish ends here, and the gutter's floor rises out of it. */
+const SILL_RADIUS = 0.35
+const SILL_DEPTH = 0.05
+/** The pier's plinth covers the hole the lawn leaves for it (see landscape.ts). */
+export const PLINTH_RADIUS = 0.352
+/** Length over which the gutter takes the shape of its lip. */
+const SOURCE_FLARE = 0.12
 
-/** Where the water wells out of the source bowl into its gutter. */
+/**
+ * The source bowl and its gutter in plan, as (along, side) about the tower's
+ * axis: like the lip of a jug, one coping runs up a cheek of the gutter,
+ * round the bowl and down the other cheek.
+ */
+export interface SourcePlan {
+  /** The middle of that coping, from the gutter's lip and back to it. */
+  coping: Vec2[]
+  /** Half the width it leaves the water at a distance along the gutter. */
+  half: (along: number) => number
+}
+
+export function sourcePlan({ width, tower, lip }: GardenLayout['source']): SourcePlan {
+  const reach = Math.hypot(lip[0] - tower[0], lip[1] - tower[1])
+  // Each bend is an arc about a point outside, touching the rim's circle and the cheek's line.
+  const cheek = width / 2 + CHANNEL_SIDE / 2, aside = cheek + RIM_BEND, bend = Math.sqrt((RIM_RADIUS + RIM_BEND) ** 2 - aside ** 2), turn = Math.atan2(aside, bend)
+  const n = Math.ceil((reach - bend) / 0.05), left: Vec2[] = [...Array.from({ length: n }, (_, k): Vec2 => [reach + (bend - reach) * k / n, cheek]), ...Array.from({ length: 11 }, (_, k): Vec2 => {
+    const a = -Math.PI / 2 - (Math.PI / 2 - turn) * k / 10
+    return [bend + RIM_BEND * Math.cos(a), aside + RIM_BEND * Math.sin(a)]
+  })]
+  const round = Array.from({ length: 55 }, (_, k): Vec2 => { const a = turn + (Math.PI - turn) * 2 * (k + 1) / 56; return [RIM_RADIUS * Math.cos(a), RIM_RADIUS * Math.sin(a)] })
+  return {
+    coping: [...left, ...round, ...left.map(([a, s]): Vec2 => [a, -s]).reverse()],
+    half: along => along >= bend ? width / 2 : aside - Math.sqrt((RIM_BEND + CHANNEL_SIDE / 2) ** 2 - (bend - Math.max(along, bend - RIM_BEND)) ** 2),
+  }
+}
+
+/** How deep the bowl's dish lies under the gutter's bed at a radius: it runs on from the rim without a crease. */
+export function bowlDepth(radius: number): number {
+  const flat = 0.2, bend = (SILL_RADIUS - flat) * 1.015, upright = (r: number) => Math.sqrt(Math.max(0, 1 - ((r - flat) / bend) ** 2)), edge = upright(SILL_RADIUS)
+  return radius < flat ? 0.149 - 0.005 * radius / flat : SILL_DEPTH + 0.094 * Math.max(0, upright(radius) - edge) / (1 - edge)
+}
+
+/** Where a strand of the gutter, `side` of its half width off the middle, leaves a circle about the tower. */
+export function mouthAt({ half }: SourcePlan, radius: number, side: number, tuck: number): Vec2 {
+  let along = radius
+  for (let k = 0; k < 12; k++) along = Math.sqrt(radius ** 2 - Math.min(radius * 0.95, side * (half(along) + tuck)) ** 2)
+  return [along, side * (half(along) + tuck)]
+}
+
+/** Where the bowl's water passes into its gutter: over a sunken sill, on one level with it. */
 export function sourceMouth(layout: GardenLayout): { x: number; y: number; z: number } {
-  const { source } = layout, reach = BOWL_RADIUS - 0.08
-  return { x: source.tower[0] + source.direction[0] * reach, y: source.tower[1] + source.direction[1] * reach, z: source.lipZ + BOWL_LEVEL + 0.004 }
+  const { source } = layout
+  return { x: source.tower[0] + source.direction[0] * BOWL_RADIUS, y: source.tower[1] + source.direction[1] * BOWL_RADIUS, z: source.lipZ }
+}
+
+/** The coping of the source bowl: a full rim round the back that sinks and thins into the gutter's cheeks. */
+function sourceCoping({ coping }: SourcePlan, width: number, place: (along: number, side: number, z: number) => Vec3): THREE.BufferGeometry {
+  const rim = smoothProfile([[0.413, -SILL_DEPTH], [0.426, 0.02], [0.43, 0.1], [0.428, 0.148], [0.413, 0.172], [0.394, 0.176], [0.376, 0.164], [0.368, 0.13], [0.362, 0.04], [0.35, -SILL_DEPTH]], 36)
+    .map(([r, z]): [number, number] => [RIM_RADIUS - r, z])
+  /** A channel's cheek and the edge under it (channelSection), the outside first, about the coping's middle. */
+  const cheek = (past: number): [number, number][] => {
+    const { pinch, wall, side, inset } = endShape(past, SOURCE_FLARE)
+    const inner = CHANNEL_SIDE / 2 + pinch * width / 2 - inset, outer = CHANNEL_SIDE / 2 - side + inset, r = (inner - outer) / 2, top = wall - inset - r, foot = 0.075, low = inset - CHANNEL_BOTTOM + foot, under = Math.acos((foot - 2 * r) / foot), hem = Math.max(-SILL_DEPTH, low - foot * Math.sin(under) + 0.002)
+    return [
+      ...arcPoints(outer + foot, low, foot, -Math.PI + under, -Math.PI, 5),
+      ...Array.from({ length: 3 }, (_, k): [number, number] => [outer, low + (top - low) * (k + 1) / 4]),
+      ...arcPoints(outer + r, top, r, Math.PI, 0, 18),
+      ...Array.from({ length: 9 }, (_, k): [number, number] => [inner, top - (top - hem) * (k + 1) / 9]),
+    ]
+  }
+  const points = coping.map(([along, side]) => place(along, side, 0)), heading = tangents(points), walked = [0]
+  for (let i = 1; i < points.length; i++) walked.push(walked[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]))
+  // By the end of the bend it is all rim, before it begins still a cheek.
+  const [reach] = coping[0], total = walked[walked.length - 1], bent = coping.findIndex(([along, side]) => Math.hypot(along, side) < RIM_RADIUS + 1e-6), swell = walked[bent], from = Math.max(0, swell - 0.17)
+  const stations = points.map((at, i): Station => {
+    const back = Math.min(walked[i], total - walked[i]), x = Math.min(1, Math.max(0, (back - from) / (swell - from))), w = x * x * (3 - 2 * x)
+    return { at, tangent: heading[i], section: cheek(-back).map(([side, up], k): [number, number] => [side + (rim[k][0] - side) * w, up + (rim[k][1] - up) * w]).reverse() }
+  })
+  const nose = (side: number, tangent: Vec2) => NOSE_ROWS.map((s): Station => ({ at: place(reach + NOSE * s, side, -endShape(NOSE * s, 1).drop), tangent, section: cheek(NOSE * s).reverse() }))
+  return loft([...nose(coping[0][1], heading[0]).reverse(), ...stations, ...nose(-coping[0][1], heading[heading.length - 1])], true)
+}
+
+/** Points across the gutter's floor, as shares of its half width. */
+const SILL_SIDES = Array.from({ length: 17 }, (_, k) => 1 - k / 8)
+
+/** The bowl's dish, hung from the very points of its rim and of the gutter's sill: no seam gapes or flickers between them. */
+function sourceDish(plan: SourcePlan, place: (along: number, side: number, z: number) => Vec3): THREE.BufferGeometry {
+  const sill = SILL_SIDES.slice().reverse().map(side => mouthAt(plan, SILL_RADIUS, side, 0)), corner = Math.atan2(sill[sill.length - 1][1], sill[sill.length - 1][0]) + 0.02
+  const rim = plan.coping.filter(([along, side]) => Math.hypot(along, side) < RIM_RADIUS + 1e-6 && Math.abs(Math.atan2(side, along)) > corner)
+  const edge = [...sill, ...rim.map(([along, side]): Vec2 => [along * SILL_RADIUS / RIM_RADIUS, side * SILL_RADIUS / RIM_RADIUS])]
+  return tube([1, 0.998, 0.99, 0.97, 0.93, 0.87, 0.79, 0.7, 0.62, 0.5, 0.25, 0].flatMap(s => edge.flatMap(([along, side]) => place(along * s, side * s, -bowlDepth(s * SILL_RADIUS)))), edge.length)
+}
+
+/** The gutter's floor: it rises out of the dish in a round sill, narrows between the cheeks and curls over at the lip. */
+function sourceFloor(plan: SourcePlan, place: (along: number, side: number, z: number) => Vec3): THREE.BufferGeometry {
+  const [[reach]] = plan.coping, round = 0.036, tuck = 0.012, sides = SILL_SIDES, rings: Vec3[][] = []
+  const row = (along: (side: number) => number, half: (along: number) => number, cove: number, bed: number, low: number, outer: number): void => {
+    // Underneath, the floor follows the round foot of the cheeks (channelSection), a hair proud of it.
+    const foot = 0.075, under = (side: number) => low - 0.0015 + foot - Math.sqrt(foot ** 2 - Math.min(foot, Math.max(0, side - outer + foot)) ** 2)
+    const edge = along(1), wall = half(edge), curve = arcPoints(wall - cove, bed + cove, cove, 0, -Math.PI / 2, 4)
+    const across = (side: number, reach: (half: number) => number, z: number) => { const at = along(side); return place(at, side * reach(half(at)), z) }
+    rings.push([
+      ...sides.slice().reverse().map(side => across(side, h => h + tuck, under(Math.abs(side) * (half(along(side)) + tuck)))),
+      place(edge, wall + tuck, bed + cove), ...curve.map(([side, z]) => place(edge, side, z)),
+      ...sides.slice(1, -1).map(side => across(side, h => h - cove, bed)),
+      ...curve.reverse().map(([side, z]) => place(edge, -side, z)), place(edge, -wall - tuck, bed + cove),
+    ])
+  }
+  // Round where it meets the dish, straight across from a hand's breadth on.
+  const square = Math.min(SILL_RADIUS + 0.08, reach), fronts = new Map(sides.map(side => [side, mouthAt(plan, SILL_RADIUS, side, 0)[0]]))
+  for (const [d, s] of [...[0, 0.02, 0.08, 0.2, 0.36, 0.58, 0.8, 1].map(s => [s * round, 0]), [round, 1]]) {
+    row(side => { const from = fronts.get(side)! + d; return from + (square - from) * s }, plan.half, 0.012 + 0.023 * s, -SILL_DEPTH * rounding(d / round), -CHANNEL_BOTTOM, plan.half(SILL_RADIUS) + CHANNEL_SIDE)
+  }
+  const steps = Math.ceil((reach - square) / 0.05)
+  for (const at of [...Array.from({ length: steps }, (_, k) => square + (reach - square) * (k + 1) / steps), ...NOSE_ROWS.map(s => reach + NOSE * s)]) {
+    const { pinch, side, inset, drop } = endShape(at - reach, SOURCE_FLARE)
+    row(() => at, () => plan.half(at) * (1 - pinch) + inset, 0.035 - inset, -drop - inset, inset - drop - CHANNEL_BOTTOM, plan.half(at) + side - inset)
+  }
+  const last = rings[rings.length - 1], [a, b] = [last[0], last[sides.length - 1]], across = Math.hypot(b[0] - a[0], b[1] - a[1]), tangent: Vec2 = [(b[1] - a[1]) / across, (a[0] - b[0]) / across]
+  const section = last.map(([x, y, z]): [number, number] => [(y - a[1]) * tangent[0] - (x - a[0]) * tangent[1], z - a[2]])
+  return joined([tube(rings.flat(2), last.length), lid({ at: a, tangent, section }, true)])
 }
 
 function clean(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -512,7 +657,9 @@ export function buildGardenSolids(layout: GardenLayout, ground: (x: number, y: n
       const start: Vec3 = [edge.lipStart![0] - edge.normal[0] * 0.008, edge.lipStart![1] - edge.normal[1] * 0.008, edge.crest], end: Vec3 = [...edge.lipEnd!, edge.crest]
       const rim = layout.vessels[layout.pools[edge.a].vessel].spec.rimWidth
       const run = edge.path ? [...resample([start, edge.path[0]], 0.1).slice(0, -1), ...resample(edge.path, 0.1)] : resample([start, end], 0.06)
-      trim.push(channel(run, half, { embedded: rim + 0.01 }))
+      // Its bed eases up from the pool's floor, starting a hair below it.
+      const sill = THREE.MathUtils.clamp(edge.crest - layout.pools[edge.a].floor + 0.003, 0.012, 0.045)
+      trim.push(channel(run, half, { embedded: rim + 0.01, sill }))
     } else if (edge.kind === 'lift') trim.push(channel(resample(edge.path!, 0.1), half, { closed: true }))
   }
   trim.push(...channelSupports(layout, ground))
@@ -551,21 +698,20 @@ export function buildGardenSolids(layout: GardenLayout, ground: (x: number, y: n
     openings.push(clean(hole))
   }
   // Source: a tapered pier that opens into a bowl. Water wells up in it and
-  // leaves by a gutter let into its rim.
-  const { source } = layout, [tx, ty] = source.tower, lip = source.lipZ
-  const foot = Math.min(ground(tx, ty), lip - 0.7), neck = lip - 0.4
+  // leaves by a gutter let into its rim. Its plinth is set level into the slope:
+  // it fills the hole in the lawn from the lowest ground round it to the highest.
+  const { source } = layout, [tx, ty] = source.tower, [ux, uy] = source.direction, lip = source.lipZ, neck = lip - 0.4
+  const around = Array.from({ length: 24 }, (_, k) => k / 12 * Math.PI).map(a => ground(tx + Math.cos(a) * PLINTH_RADIUS, ty + Math.sin(a) * PLINTH_RADIUS))
+  const foot = Math.min(...around, lip - 0.7), base = Math.min(Math.max(foot, ...around) + 0.03, neck - 0.2)
   trim.push(turned([
-    ...smoothProfile([[0.31, foot - 0.2], [0.3, foot + 0.02], [0.262, foot + 0.1], [0.236, foot + (neck - foot) * 0.4], [0.19, neck - 0.06], [0.176, neck], [0.2, neck + 0.05], [0.285, neck + 0.15], [0.37, neck + 0.27], [0.413, lip - 0.045]], 44),
+    [PLINTH_RADIUS + 0.004, foot - 0.2], [PLINTH_RADIUS, base], ...arcPoints(PLINTH_RADIUS - 0.022, base + 0.012, 0.022, 0, Math.PI / 2, 5), [0.29, base + 0.037],
+    ...smoothProfile([[0.274, base + 0.045], [0.25, base + 0.1], [0.23, base + (neck - base) * 0.45], [0.19, neck - 0.06], [0.176, neck], [0.2, neck + 0.05], [0.285, neck + 0.15], [0.37, neck + 0.27], [0.413, lip - 0.045]], 44),
   ], tx, ty, 56))
-  trim.push(turned(smoothProfile([[0.35, lip - 0.045], [0.31, lip - 0.09], [0.2, lip - 0.13], [0.001, lip - 0.14]], 14), tx, ty, 56))
-  // The rim's ends are hidden in the gutter's cheeks.
-  const gap = Math.asin(Math.min(0.95, (source.width / 2 + 0.012) / 0.372)), heading = Math.atan2(source.direction[1], source.direction[0])
-  // Lathes start at the +x side after the upright turn: angle a lies at (sin a, −cos a).
-  trim.push(turned(smoothProfile([[0.413, lip - 0.05], [0.426, lip + 0.02], [0.43, lip + 0.1], [0.428, lip + 0.148], [0.413, lip + 0.172], [0.394, lip + 0.176], [0.376, lip + 0.164], [0.368, lip + 0.13], [0.362, lip + 0.04], [0.35, lip - 0.05]], 36), tx, ty, 56, heading + Math.PI / 2 + gap, Math.PI * 2 - gap * 2))
-  const from = 0.27
-  trim.push(channel(resample([[tx + source.direction[0] * from, ty + source.direction[1] * from, lip], [source.lip[0], source.lip[1], lip]], 0.05), source.width / 2))
-  const bowl = new THREE.CircleGeometry(BOWL_RADIUS + 0.004, 48)
-  bowl.translate(tx, ty, lip + BOWL_LEVEL)
+  const plan = sourcePlan(source), place = (along: number, side: number, z: number): Vec3 => [tx + ux * along - uy * side, ty + uy * along + ux * side, lip + z]
+  trim.push(sourceCoping(plan, source.width, place), sourceFloor(plan, place), sourceDish(plan, place))
+  // It never runs dry: with the supply off, water still stands up to the sill.
+  const bowl = new THREE.CircleGeometry(SILL_RADIUS + 0.03, 48)
+  bowl.translate(tx, ty, lip - 0.004)
   // Drains: a brass ring and a dark throat on the trough floor.
   for (const edge of layout.edges) if (edge.kind === 'drain') {
     const [x, y] = edge.points[0]

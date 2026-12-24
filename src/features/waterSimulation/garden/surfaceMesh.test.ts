@@ -141,6 +141,43 @@ describe('garden shoreline and water surface', () => {
     }
   })
 
+  it.each(layouts)('keeps the waterline of %s on the walls beside its spouts', (_, compile) => {
+    const layout = compile(), { data, width, x0, y0, cell } = shoreField(layout), lips = waterLips(layout).filter(lip => lip.edge >= 0)
+    let bare = 0
+    for (let o = 0; o < data.length; o += 4) {
+      // Texels over a pool's floor, the ones a wall's face reads its line from.
+      if (!data[o + 3] || data[o] <= 0 || data[o] > 0.1 || data[o + 1] !== NO_LINE) continue
+      const x = x0 + (o / 4 % width + 0.5) * cell, y = y0 + (Math.floor(o / 4 / width) + 0.5) * cell
+      if (!lips.some(({ start, direction: [dx, dy], width: opening }) => (x - start[0]) * dx + (y - start[1]) * dy > 0 && Math.abs((x - start[0]) * dy - (y - start[1]) * dx) <= opening / 2)) bare++
+    }
+    expect(bare).toBe(0)
+  })
+
+  it.each(layouts)('draws the source water of %s and its spouts as single sheets that end as wide as they fall', (_, compile) => {
+    const layout = compile(), geometry = buildWaterSurface(layout, surfacePlan(layout), shoreField(layout)), lips = waterLips(layout)
+    const position = geometry.getAttribute('position'), ribbon = geometry.getAttribute('aRibbon'), rims = new Map<string, number>()
+    let folded = 0
+    eachTriangle(geometry, corners => {
+      if (ribbon.getW(corners[0]) !== 1) return
+      const [[ax, ay], [bx, by], [cx, cy]] = corners.map(v => [position.getX(v), position.getY(v)])
+      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) <= 0) folded++
+      corners.forEach((v, i) => { const next = corners[(i + 1) % 3], key = v < next ? `${v} ${next}` : `${next} ${v}`; rims.set(key, (rims.get(key) ?? 0) + 1) })
+    })
+    expect(folded).toBe(0)
+    // Bowl and gutter share their points: walking the one rim passes every open edge.
+    const open = new Map<number, number[]>()
+    for (const [key, uses] of rims) if (uses === 1) { const [a, b] = key.split(' ').map(Number); open.set(a, [...open.get(a) ?? [], b]); open.set(b, [...open.get(b) ?? [], a]) }
+    const first = [...open.keys()][0], walked = new Set([first])
+    for (let at: number | undefined = first; at !== undefined;) { at = open.get(at)!.find(next => !walked.has(next)); if (at !== undefined) walked.add(at) }
+    expect(walked.size).toBe(open.size)
+    for (let v = 0; v < position.count; v++) {
+      if (ribbon.getX(v) !== 1 || !ribbon.getW(v)) continue
+      const { start, direction: [dx, dy], width } = lips[ribbon.getW(v) - 1]
+      expect(Math.abs((position.getY(v) - start[1]) * dx - (position.getX(v) - start[0]) * dy)).toBeLessThan(width * 0.495 + 0.0025)
+    }
+    geometry.dispose()
+  }, 30_000)
+
   it('has room for every open channel, the source first', () => {
     for (const [name, compile] of layouts) {
       const layout = compile(), lips = waterLips(layout)

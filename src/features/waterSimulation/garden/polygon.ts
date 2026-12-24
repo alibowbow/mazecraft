@@ -19,6 +19,12 @@ export interface Polyline {
 
 const SCALE = 20_000
 const ARC_TOLERANCE = 0.0025 * SCALE
+/**
+ * Points closer than this are one (m). An offset leaves near-doubles and
+ * back-steps far finer than its arcs, and the next one, whose arcs it cannot
+ * span, would grow each into a spike as long as its own radius.
+ */
+const NEAR = 0.001
 const { Clipper, ClipperOffset, ClipType, PolyType, PolyFillType, JoinType, EndType } = ClipperLib
 
 function toPath(ring: readonly Vec2[]): ClipperLib.Path {
@@ -56,7 +62,7 @@ export function offset(shape: Shape2, delta: number): Shape2 {
   clipper.AddPaths(shape.paths, JoinType.jtRound, EndType.etClosedPolygon)
   const paths: ClipperLib.Paths = []
   clipper.Execute(paths, delta * SCALE)
-  return { paths }
+  return { paths: Clipper.CleanPolygons(paths, NEAR * SCALE) }
 }
 
 function execute(type: number, subject: Shape2, clip: Shape2): Shape2 {
