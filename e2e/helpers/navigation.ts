@@ -40,6 +40,12 @@ export async function enterProjectEditor(page: Page): Promise<void> {
     await expect(editor).toBeVisible()
     return
   }
+  // The home can also give way between the two looks above: with no studio on
+  // screen either, the editor is what is coming.
+  if (!(await studio.isVisible())) {
+    await expect(editor).toBeVisible()
+    return
+  }
   const mazeTab = page.getByRole('tab', { name: '미로', exact: true })
   if (!(await mazeTab.isVisible())) {
     await page.getByRole('button', { name: '튜닝 열기', exact: true }).click()
