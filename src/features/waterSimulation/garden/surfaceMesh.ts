@@ -11,8 +11,8 @@ const BED_TUCK = 0.07
 export const WATER_TUCK = 0.045
 /** Finest useful spacing of the mesh over the simulation's cells (m). */
 const MESH_STEP = 0.055
-/** A ribbon starts this far back in its pool: their ripples differ by a hair, and a crack would show (m). */
-const RIBBON_LAP = 0.03
+/** Water starts this far back under the water it carries on: their ripples differ by a hair, and a crack would show (m). */
+export const RIBBON_LAP = 0.03
 
 /** Water carried from a pool, or from the source, over an open channel to its lip. */
 export interface WaterLip {

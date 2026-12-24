@@ -831,7 +831,8 @@ export function createChannelWaterMaterial(uniforms: GardenUniforms, flow: THREE
         // The head of the water, with nothing ahead of it, is all froth.
         float head = (1.0 - smoothstep(0.0005, 0.006, ahead)) * smoothstep(0.0003, 0.002, q);
         vWater = vec4(depth, aHeading.xy * speed, clamp(head * 0.9 + smoothstep(0.12, 0.5, abs(aHeading.z)) * 0.35, 0.0, 1.0));
-        vBank = vec3((1.0 - abs(aSide)) * aWidth * 0.5, 1.0, head);`)
+        // The light on the bed gathers from the mouth on: the pool's strip before it has none.
+        vBank = vec3((1.0 - abs(aSide)) * aWidth * 0.5, smoothstep(0.0, 0.6, aAlong * aLength), head);`)
     shader.fragmentShader = applyWaterSurface(shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D uRipplesA;
@@ -846,8 +847,8 @@ export function createChannelWaterMaterial(uniforms: GardenUniforms, flow: THREE
         float waterFoamBase = waterChurn * 0.55 + vBank.z * 0.4;
         ${WATER_COLOR_GLSL}
         // Beds of plain ceramic: the light the ripples throw on them runs along.
-        waterLight = mix(1.0, gardenCausticAt(riderA, waterDepth), 0.75 * waterFilm);`))
+        waterLight = mix(1.0, gardenCausticAt(riderA, waterDepth), 0.75 * waterFilm * vBank.y);`))
   }
-  material.customProgramCacheKey = () => 'garden-channel-water-v8'
+  material.customProgramCacheKey = () => 'garden-channel-water-v9'
   return { material, uniforms: own }
 }
