@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { type Edge, type GardenLayout, type Lift, type Tipper, type Wheel } from './layout'
 import type { GardenState } from './simulation'
+import { CHANNEL_WALL } from './geometry'
 import { writeHeight } from './materials'
 import { NORIA_POT, NORIA_POTS, SCREW_PITCH } from './physics/world'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -8,6 +9,9 @@ import { board, createWoodMaterial, grained, merged, post, strut } from './timbe
 import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, paddleCount } from './mechanics'
 
 interface Part { group: THREE.Group; pivot: THREE.Object3D }
+
+/** The notch a rain chain's water leaves its spout through (m). */
+export const CHAIN_NOTCH = 0.15
 
 /**
  * The water held between two flights of an inclined screw, in the screw's
@@ -432,7 +436,10 @@ export class GardenDevices {
     return shape
   }
 
-  /** A rain chain of copper cups hanging from a spout's lip to the pool below. */
+  /**
+   * A rain chain of copper cups hanging from a spout's lip to the pool below.
+   * A board across the lip gathers the water into the notch above the chain.
+   */
   private buildChain(edge: Edge): void {
     const lip = edge.lipEnd!, top = edge.crest - 0.02
     const below = this.layout.pools[edge.b]
@@ -452,6 +459,15 @@ export class GardenDevices {
     const hook = new THREE.TorusGeometry(0.04, 0.008, 8, 16)
     hook.translate(x, y, top)
     parts.push(hook)
+    const half = edge.width / 2 + 0.045, rim = CHANNEL_WALL - 0.045, brow = CHANNEL_WALL - 0.008, notch = CHAIN_NOTCH / 2, plate = new THREE.Shape()
+    plate.moveTo(-half, -0.02); plate.lineTo(half, -0.02); plate.lineTo(half, rim)
+    plate.quadraticCurveTo(half - 0.02, brow, half - 0.07, brow); plate.lineTo(notch + 0.03, brow); plate.quadraticCurveTo(notch + 0.012, brow, notch + 0.01, brow - 0.02)
+    plate.lineTo(notch, 0.03); plate.quadraticCurveTo(notch, 0.003, notch - 0.03, 0.003); plate.lineTo(0.03 - notch, 0.003); plate.quadraticCurveTo(-notch, 0.003, -notch, 0.03)
+    plate.lineTo(-notch - 0.01, brow - 0.02); plate.quadraticCurveTo(-notch - 0.012, brow, -notch - 0.03, brow); plate.lineTo(0.07 - half, brow); plate.quadraticCurveTo(0.02 - half, brow, -half, rim)
+    const weir = new THREE.ExtrudeGeometry(plate, { depth: 0.012, bevelEnabled: true, bevelSize: 0.004, bevelOffset: -0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 8 })
+    const [dx, dy] = edge.normal
+    weir.applyMatrix4(new THREE.Matrix4().set(-dy, 0, dx, lip[0] - dx * 0.006, dx, 0, dy, lip[1] - dy * 0.006, 0, 1, 0, edge.crest, 0, 0, 0, 1))
+    parts.push(weir)
     if (parts.length) this.mesh(merged(parts), this.brass, this.group, 'garden-rain-chain')
   }
 

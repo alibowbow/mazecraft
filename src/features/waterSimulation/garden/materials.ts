@@ -554,7 +554,7 @@ const WATER_TRANSMISSION_GLSL = /* glsl */ `
 `
 
 /** Foam and slopes from everything that falls into the water around a point. */
-const IMPACT_GLSL = /* glsl */ `
+export const IMPACT_GLSL = /* glsl */ `
   uniform vec4 uImpacts[${MAX_IMPACTS}];
   uniform vec4 uImpactLines[${MAX_IMPACTS}];
   uniform int uImpactCount;

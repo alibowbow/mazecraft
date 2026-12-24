@@ -50,7 +50,7 @@ describe('falling water', () => {
     show({ ...state, time: 13.02 })
     expect(running()).not.toHaveLength(0)
     expect(landing()).toBeGreaterThan(full * 0.8)
-    for (let t = 13.1; t < 15; t += 0.1) show({ ...state, time: t })
+    for (let t = 13.1; t < 15.5; t += 0.1) show({ ...state, time: t })
     expect(running()).toHaveLength(0)
     expect(landing()).toBeCloseTo(0, 5)
     // Started over, nothing is left in the air; opened later on, it has long been running.

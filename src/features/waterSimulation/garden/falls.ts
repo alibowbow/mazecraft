@@ -1,9 +1,9 @@
 import * as THREE from 'three'
-import type { GardenLayout } from './layout'
+import type { GardenLayout, Tipper } from './layout'
 import type { GardenState } from './simulation'
 import { criticalDepth, sourceMouth } from './geometry'
-import { TIPPER_ARM, TIPPER_RADIUS, tipperPoint } from './mechanics'
-import { noriaPour } from './devices'
+import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_TAIL, tipperPoint } from './mechanics'
+import { CHAIN_NOTCH, noriaPour } from './devices'
 import { GATE_STATE, PROFILE_SAMPLES, SCOOP_STATE, transportEdges } from './simulation'
 import { GATE_BUCKET_DEPTH, GATE_BUCKET_REACH } from './mechanics'
 import { Tray, pailShape, seesawShape } from './physics/chain'
@@ -19,8 +19,12 @@ const G = 9.81
 const OPEN_DEPTH = 0.13
 const openDepth = (q: number, width: number) => Math.min(OPEN_DEPTH, criticalDepth(q, width))
 const openSpeed = (q: number, width: number) => THREE.MathUtils.clamp(q / (width * Math.max(0.01, openDepth(q, width))), 0.25, 2.2)
+/** A fall fades in over the water of its own channel this far before the lip (m). */
+const LIP_RUN = 0.07
 const running = (q: number) => THREE.MathUtils.smoothstep(q, 0, 0.012)
 const SPRAY_PER_IMPACT = 72
+/** The supply is never cut or opened at once: its valve turns this long (s). */
+const VALVE_TIME = 0.8
 
 export interface Stream {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>
@@ -50,7 +54,14 @@ interface Pour {
   strength: number
   /** How far it runs up to the lip, and how far it sinks on the way (m). */
   lip?: readonly [number, number]
+  /** It leaves a vessel's still water, not an open channel. */
+  standing?: boolean
+  /** The vessel it lands in. */
+  into?: Basin
 }
+
+/** The still water of a tipping vessel, as seen by what falls into it. */
+interface Basin { scoop: number; tray: number }
 
 /** Where a stream comes down, and how much of it is there already (0–1). */
 interface Landing { x: number; y: number; z: number; drop: number; strength: number }
@@ -79,6 +90,9 @@ export class GardenFalls {
   readonly streams: Stream[] = []
   private readonly geometry = createFallGeometry()
   private time = 0
+  /** Seconds since the last update, and the source's discharge as its valve lets it through (m³/s). */
+  private step = 0
+  private supply = 0
   /** The clock has jumped: what runs now has long been running. */
   private jumped = false
   private readonly droplets: THREE.InstancedMesh
@@ -88,10 +102,13 @@ export class GardenFalls {
   private readonly lips: WaterLip[]
   /** Tipping vessels, turned as the physics leaves them to find their lips. */
   private readonly trays: Tray[][]
+  /** How strongly the water that lands on each tipper runs off again (0–1). */
+  private readonly shed: number[]
 
   constructor(private readonly layout: GardenLayout, private readonly uniforms: GardenUniforms) {
     this.group.name = 'garden-falls'
     this.lips = waterLips(layout)
+    this.shed = layout.tippers.map(() => 0)
     // Two for the source, one per spout and tipper, one more down each rain
     // chain; chutes and siphons have their outfall, lifts the pour into their
     // trough as well.
@@ -103,7 +120,7 @@ export class GardenFalls {
       const { material, uniforms: own } = createFallMaterial(uniforms)
       own.uSeed.value = i * 0.381966 % 1
       const mesh = new THREE.Mesh(this.geometry, material)
-      mesh.frustumCulled = false
+      mesh.frustumCulled = false; mesh.receiveShadow = true
       mesh.renderOrder = 5
       mesh.visible = false
       this.group.add(mesh)
@@ -127,7 +144,7 @@ export class GardenFalls {
     this.group.add(this.droplets)
   }
 
-  private pour(index: number, { x, y, z, way, out, down = 0, level, width, thickness, gather = 0.05, aeration = 0.5, strength, lip }: Pour): Landing {
+  private pour(index: number, { x, y, z, way, out, down = 0, level, width, thickness, gather = 0.05, aeration = 0.5, strength, lip, standing = false, into }: Pour): Landing {
     const stream = this.streams[index], u = stream.uniforms, now = this.time, runs = strength > 0.004
     const drop = Math.max(0, z - level), seconds = (Math.sqrt(down * down + 2 * G * drop) - down) / G
     if (runs !== stream.runs) {
@@ -136,17 +153,28 @@ export class GardenFalls {
       else if (now - stream.stopped > 0.15) stream.began = this.jumped ? now - 1e3 : now
     }
     if (runs) {
+      // What it fell on has moved away: from there it falls on, no faster than water does.
+      const before = u.uLaunch.value.z
+      if (!this.jumped && stream.mesh.visible && seconds > before + this.step + 0.02) stream.began = Math.max(stream.began, now - before)
       u.uStart.value.set(x, y, z); u.uDirection.value.set(way[0], way[1])
       u.uLaunch.value.set(Math.max(0.02, out), down, seconds)
       u.uLip.value.set(lip?.[0] ?? 0, lip?.[1] ?? 0)
-      u.uFallWidth.value = width; u.uGather.value = gather
+      u.uFallWidth.value = width; u.uGather.value = gather; u.uStanding.value = standing ? 1 : 0
+      if (into) {
+        const { at, direction, z: pivot } = this.layout.scoops[into.scoop], tray = this.trays[into.scoop][into.tray], [from, to] = tray.span()
+        u.uBasin.value.set(at[0], at[1], direction[0], direction[1])
+        u.uBasinSpan.value.set(from, to, tray.width / 2, tray.volume > 0.0008 ? pivot + tray.level : -100)
+      } else u.uBasinSpan.value.w = -100
       u.uStrength.value = strength; u.uAeration.value = aeration
       u.uThickness.value = THREE.MathUtils.clamp(thickness, 0.004, OPEN_DEPTH)
     }
     // What has left the lip falls on after the pour has ended.
     const poured = now - stream.began, ended = runs ? -1 : now - stream.stopped, time = u.uLaunch.value.z
-    stream.mesh.visible = drop > 0.01 && ended < time + 0.25
-    if (stream.mesh.visible) u.uPoured.value.set(poured, ended)
+    stream.mesh.visible = drop > 0.01 && time > 0.03 && ended < time + 0.25
+    if (stream.mesh.visible) {
+      u.uPoured.value.set(poured, ended)
+      u.uTurns.value = (u.uTurns.value + this.step / time) % 1024
+    }
     const arrived = THREE.MathUtils.smoothstep(poured, seconds, seconds + 0.12) * (1 - THREE.MathUtils.smoothstep(ended, time, time + 0.2))
     const reach = out * seconds
     return { x: x + way[0] * reach, y: y + way[1] * reach, z: level, drop, strength: u.uStrength.value * arrived }
@@ -154,9 +182,9 @@ export class GardenFalls {
 
   /** A free fall from the open end of a channel whose water stands at `z`. */
   private fall(index: number, x: number, y: number, z: number, way: readonly [number, number], level: number,
-    q: number, width: number, aeration: number, gather = 0.05): void {
+    q: number, width: number, aeration: number, gather = 0.05, into?: Basin): void {
     const thickness = openDepth(q, width)
-    const { drop, ...at } = this.pour(index, { x, y, z, way, out: openSpeed(q, width), level, width: width * 0.99, thickness, lip: [0.05, 0], gather, aeration, strength: running(q) })
+    const { drop, ...at } = this.pour(index, { x, y, z, way, out: openSpeed(q, width), level, width: width * 0.99, thickness, lip: [LIP_RUN, 0], gather, aeration, strength: running(q), into })
     if (drop < 0.03) return
     const half = width * (1 + gather) * 0.44
     this.land(at.x, at.y, level, [-way[1] * half, way[0] * half], 0.07 + 0.08 * Math.min(1, drop), at.strength * (0.4 + drop))
@@ -166,7 +194,7 @@ export class GardenFalls {
    * What water leaving (x, y, z) meets first on its way down to `level`: a
    * tipping vessel, its water, or the pool; and how much room there is for it.
    */
-  private below(x: number, y: number, z: number, way: readonly [number, number], out: number, except: number, level: number): { level: number; room: number } {
+  private below(x: number, y: number, z: number, way: readonly [number, number], out: number, except: number, level: number): { level: number; room: number; into?: Basin } {
     const seconds = Math.sqrt(2 * Math.max(0, z - level) / G)
     for (let n = 1; n <= 24; n++) {
       const t = seconds * n / 24, at = z - G / 2 * t * t
@@ -175,13 +203,28 @@ export class GardenFalls {
         const scoop = this.layout.scoops[i], [dx, dy] = scoop.direction
         const px = x + way[0] * out * t - scoop.at[0], py = y + way[1] * out * t - scoop.at[1]
         if (Math.abs(py * dx - px * dy) > scoop.width / 2) continue
-        for (const tray of this.trays[i]) {
-          const top = scoop.z + tray.top(px * dx + py * dy)
-          if (at <= top) return { level: Math.min(top, z), room: scoop.width }
+        for (let k = 0; k < this.trays[i].length; k++) {
+          const top = scoop.z + this.trays[i][k].top(px * dx + py * dy)
+          if (at <= top) return { level: Math.min(top, z), room: scoop.width, into: { scoop: i, tray: k } }
         }
       }
     }
     return { level, room: Infinity }
+  }
+
+  /** Where water leaving (x, y, z) meets a tipping tube: inside its mouth, or on the brass once it has swung down. */
+  private onTube(tipper: Tipper, angle: number, x: number, y: number, z: number, way: readonly [number, number], out: number, level: number): { level: number; sheds: boolean } {
+    const seconds = Math.sqrt(2 * Math.max(0, z - level) / G), cos = Math.cos(angle), sin = Math.sin(angle), [dx, dy] = tipper.direction
+    for (let n = 1; n <= 48; n++) {
+      const t = seconds * n / 48, at = z - G / 2 * t * t, up = at - tipper.pivotZ
+      const ahead = (x + way[0] * out * t - tipper.pivot[0]) * dx + (y + way[1] * out * t - tipper.pivot[1]) * dy
+      const along = ahead * cos - up * sin, over = ahead * sin + up * cos
+      if (along < -TIPPER_ARM || along > TIPPER_TAIL || Math.abs(over) > TIPPER_RADIUS) continue
+      // Through the open end it falls on to the wall below; else it is the outside that stops it.
+      // The tube is round: the sheet's edges reach further down its flanks than its middle.
+      return over > TIPPER_RADIUS * 0.8 ? { level: Math.max(level, at - TIPPER_RADIUS * 0.8), sheds: true } : { level: Math.max(level, tipperPoint(tipper, along + 0.04, angle, -TIPPER_RADIUS * 0.7)[2]), sheds: angle < 0 }
+    }
+    return { level, sheds: false }
   }
 
   private land(x: number, y: number, z: number, [halfX, halfY]: readonly [number, number], radius: number, strength: number): void {
@@ -196,18 +239,24 @@ export class GardenFalls {
   /** Spray is lit by the open sky: the mood's white. */
   setLight(color: THREE.Color): void { this.dropletMaterial.color.copy(color) }
 
+  private valve(wanted: number): number {
+    const turn = Math.max(wanted, this.supply, 0.02) * this.step / VALVE_TIME
+    return this.supply = this.jumped ? wanted : THREE.MathUtils.clamp(wanted, this.supply - turn, this.supply + turn)
+  }
+
   update(state: GardenState, inflow: boolean): void {
     this.targets.length = 0
     const { layout } = this
     if (state.time < this.time) {
       for (const stream of this.streams) { stream.runs = false; stream.stopped = -Infinity }
-      this.time = 0
+      this.time = this.supply = 0
     }
     this.jumped = state.time > this.time + 1
+    this.step = state.time - this.time
     this.time = state.time
     const level = (pool: number) => state.levels[pool]
     const { source } = layout
-    const q0 = inflow ? state.sourceRate : 0
+    const q0 = this.valve(inflow ? state.sourceRate : 0)
     // How the water goes over every lip: its surface, depth and speed there.
     this.lips.forEach((lip, i) => {
       const q = lip.edge < 0 ? q0 : Math.max(0, state.discharge[lip.edge])
@@ -225,24 +274,23 @@ export class GardenFalls {
       if (edge.kind === 'spout') {
         const flow = Math.max(0, q), h = openDepth(flow, edge.width), end = edge.lipEnd!
         if (edge.chain) {
-          // Drawn together over the lip into the ring of a rain chain, then
-          // down it: a thin, aerated trickle from cup to cup.
+          // Through the notch in the board across the lip into the ring of a
+          // rain chain, then down it: a thin, aerated trickle from cup to cup.
           const x = end[0] + edge.normal[0] * 0.05, y = end[1] + edge.normal[1] * 0.05
-          this.pour(index++, { x: end[0], y: end[1], z: edge.crest + h, way: edge.normal, out: 0.36, level: edge.crest - 0.07, width: edge.width * 0.99, thickness: h, gather: 0.08 / edge.width - 1, aeration: 0.2, strength: running(flow), lip: [0.05, 0] })
+          this.pour(index++, { x: end[0], y: end[1], z: edge.crest + h, way: edge.normal, out: 0.36, level: edge.crest - 0.09, width: CHAIN_NOTCH + 0.01, thickness: h, gather: 0.09 / CHAIN_NOTCH - 1, aeration: 0.2, strength: running(flow), lip: [LIP_RUN, 0] })
           const trickle = this.pour(index++, { x, y, z: edge.crest - 0.02, way: edge.normal, out: 0, down: 0.5, level: level(edge.b), width: 0.07, thickness: 0.03, gather: 0, aeration: 0.85, strength: running(flow) })
           this.land(x, y, trickle.z, [0, 0], 0.08, trickle.strength * 0.4)
           continue
         }
-        // A jet over a tipper lands in its raised mouth; once the tube has
-        // swung down it falls straight through to the pool.
+        // A jet over a tipper lands in its raised mouth, or on the tube when that has swung down.
         let landing = level(edge.b)
         if (edge.tipper !== undefined) {
-          const tipper = layout.tippers[edge.tipper], angle = state.tipperAngles[edge.tipper]
-          if (angle > 0) landing = Math.max(landing, tipperPoint(tipper, -TIPPER_ARM * 0.8, angle)[2] + TIPPER_RADIUS * 0.4)
+          const met = this.onTube(layout.tippers[edge.tipper], state.tipperAngles[edge.tipper], end[0], end[1], edge.crest + h, edge.normal, openSpeed(flow, edge.width), landing)
+          landing = met.level; this.shed[edge.tipper] = met.sheds ? running(flow) * 0.7 : 0
         }
         // A falling sheet only contracts a little on its way into the tube's
         // mouth; the rest of it splashes past the rim.
-        const gather = edge.tipper !== undefined ? Math.max(-0.35, TIPPER_RADIUS * 2.2 / edge.width - 1) : 0.05
+        const gather = edge.tipper !== undefined ? Math.max(-0.5, TIPPER_RADIUS * 1.85 / edge.width - 1) : 0.05
         this.fall(index++, end[0], end[1], edge.crest + h, edge.normal, landing, flow, edge.width, edge.tipper !== undefined ? 0.2 : 0.55, gather)
       } else if (edge.kind === 'sill') {
         // Over a step the pools' own surface bends down; only its foot breaks.
@@ -260,10 +308,12 @@ export class GardenFalls {
     // Each tipper's surge pours from its mouth, back under the spout.
     for (const tipper of layout.tippers) {
       const i = tipper.index, pour = state.tipperPours[i], angle = state.tipperAngles[i]
-      const [x, y, z] = tipperPoint(tipper, -TIPPER_ARM, angle, -TIPPER_RADIUS * 0.6)
-      const strength = THREE.MathUtils.smoothstep(pour, 0, 0.008)
+      const [x, y, z] = tipperPoint(tipper, -TIPPER_ARM + 0.015, angle, -TIPPER_RADIUS * 0.28)
+      // While it hangs down, what still lands on it runs off its end.
+      const strength = Math.max(this.shed[i], THREE.MathUtils.smoothstep(pour, 0, 0.008))
+      // It slides down the tube and leaves along it.
       const back: [number, number] = [-tipper.direction[0], -tipper.direction[1]]
-      const { drop, ...at } = this.pour(index++, { x, y, z, way: back, out: 0.35, down: 0.6, level: level(tipper.pool), width: TIPPER_RADIUS * 1.7, thickness: TIPPER_RADIUS * 0.7, gather: 0.2, strength })
+      const { drop, ...at } = this.pour(index++, { x, y, z, way: back, out: 0.7 * Math.cos(angle), down: 0.1 + 0.7 * Math.max(0, -Math.sin(angle)), level: level(tipper.pool), width: TIPPER_RADIUS * 1.45, thickness: TIPPER_RADIUS * 0.6, gather: 0.3, strength })
       this.land(at.x, at.y, at.z, [-back[1] * 0.1, back[0] * 0.1], 0.12, at.strength * (0.5 + drop))
     }
     for (const gate of layout.gates) {
@@ -288,7 +338,7 @@ export class GardenFalls {
         const out = THREE.MathUtils.clamp(Math.sqrt(G * depth), 0.3, 1.6), way: [number, number] = [dx * sign, dy * sign], x = scoop.at[0] + dx * lip, y = scoop.at[1] + dy * lip, z = scoop.z + tray.lips[side * 2 + 1] + depth
         const foot = this.below(x, y, z, way, out, i, level(scoop.pool)), width = scoop.width * 0.94
         const { drop, ...at } = this.pour(index++, {
-          x, y, z, way, out, level: foot.level, width, thickness: Math.max(0.012, depth), gather: Math.min(0.02, foot.room * 0.88 / width - 1), strength: THREE.MathUtils.smoothstep(depth, 0.001, 0.012), lip: [run, head - depth],
+          x, y, z, way, out, level: foot.level, into: foot.into, standing: true, width, thickness: Math.max(0.012, depth), gather: Math.min(0.02, foot.room * 0.88 / width - 1), strength: THREE.MathUtils.smoothstep(depth, 0.001, 0.012), lip: [run, head - depth],
         })
         this.land(at.x, at.y, at.z, [-dy * scoop.width * 0.42, dx * scoop.width * 0.42], 0.09, at.strength * (0.35 + drop * 0.7))
       }
@@ -311,14 +361,14 @@ export class GardenFalls {
       // Leaving the open end the stream pulls in from the walls and aerates.
       const way: [number, number] = [dx / l, dy / l], z = last[2] + openDepth(arriving, width)
       const foot = this.below(last[0], last[1], z, way, openSpeed(arriving, width), -1, level(edge.b))
-      this.fall(index++, last[0], last[1], z, way, foot.level, arriving, width, 0.65, Math.min(-0.16, foot.room * 0.88 / width - 1))
+      this.fall(index++, last[0], last[1], z, way, foot.level, arriving, width, 0.65, Math.min(-0.16, foot.room * 0.88 / width - 1), foot.into)
     })
     for (const siphon of layout.siphons) {
       const edge = layout.edges[siphon.edge], q = Math.max(0, state.discharge[edge.index])
-      const outlet = siphon.path[siphon.path.length - 1]
+      const outlet = siphon.path[siphon.path.length - 1], inlet = siphon.path[0], across = Math.hypot(outlet[0] - inlet[0], outlet[1] - inlet[1]) || 1
       // A full-bore jet straight down out of the pipe mouth.
-      const jet = this.pour(index++, { x: outlet[0], y: outlet[1], z: outlet[2] + 0.01, way: edge.normal, out: 0, down: 1.6, level: level(edge.b), width: siphon.diameter * 0.8, thickness: siphon.diameter * 0.8, gather: 0.1, aeration: 0.7, strength: THREE.MathUtils.smoothstep(q, 0, 0.02) })
-      this.land(jet.x, jet.y, jet.z, [0, 0], siphon.diameter * 0.9, jet.strength * Math.min(1, q * 5))
+      const jet = this.pour(index++, { x: outlet[0], y: outlet[1], z: outlet[2] + 0.01, way: [(outlet[0] - inlet[0]) / across, (outlet[1] - inlet[1]) / across], out: 0, down: 1.6, level: level(edge.b), width: siphon.diameter * 0.8, thickness: siphon.diameter * 0.8, gather: 0.1, aeration: 1, strength: THREE.MathUtils.smoothstep(q, 0, 0.02) })
+      this.land(jet.x, jet.y, jet.z, [0, 0], siphon.diameter * 0.9, jet.strength * Math.min(1, q * 16))
     }
     const drain = layout.edges.find(edge => edge.kind === 'drain')
     if (drain) {
