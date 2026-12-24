@@ -36,32 +36,33 @@ export interface WaterThemePalette {
   metalness: number;
 }
 
-// Stored IDs stay as they are; each stands for a stone, by its body colour.
+// Stored IDs stay as they are; each stands for a stone, by its body colour. The
+// basin sculpted from a 2D maze is still glazed: floor and roughness are its own.
 export const WATER_THEMES: readonly WaterThemePalette[] = [
   {
     id: 'porcelain', label: '트래버틴', color: '#dccfb9', background: STUDIO_BACKGROUND,
-    floor: '#f3ede2', wall: '#dccfb9', wallSide: '#c8b89c', slab: '#bba98b',
-    edge: '#a08d6f', accent: '#a98a5c', roughness: 0.6, metalness: 0,
+    floor: '#f7f5f0', wall: '#dccfb9', wallSide: '#c8b89c', slab: '#bba98b',
+    edge: '#a08d6f', accent: '#00c8df', roughness: 0.16, metalness: 0,
   },
   {
     id: 'glacier', label: '청석', color: '#b7b9b7', background: STUDIO_BACKGROUND,
     floor: '#eef1f1', wall: '#b7b9b7', wallSide: '#a0a3a2', slab: '#929595',
-    edge: '#7b7f7f', accent: '#8fa3a8', roughness: 0.56, metalness: 0,
+    edge: '#7b7f7f', accent: '#00cde8', roughness: 0.13, metalness: 0,
   },
   {
     id: 'terrace', label: '사암', color: '#b69d88', background: STUDIO_BACKGROUND,
     floor: '#f4e9de', wall: '#b69d88', wallSide: '#9d8470', slab: '#8f7662',
-    edge: '#7a6250', accent: '#b87c58', roughness: 0.72, metalness: 0,
+    edge: '#7a6250', accent: '#00bed4', roughness: 0.22, metalness: 0,
   },
   {
     id: 'sage', label: '녹슬레이트', color: '#9b9f93', background: STUDIO_BACKGROUND,
     floor: '#eef0e9', wall: '#9b9f93', wallSide: '#84897c', slab: '#787d70',
-    edge: '#64695d', accent: '#b39a6a', roughness: 0.55, metalness: 0,
+    edge: '#64695d', accent: '#00c5e8', roughness: 0.18, metalness: 0,
   },
   {
     id: 'basalt', label: '현무암', color: '#6b6b69', background: STUDIO_BACKGROUND,
     floor: '#eceded', wall: '#6b6b69', wallSide: '#585856', slab: '#4d4d4b',
-    edge: '#3c3c3a', accent: '#c09a5c', roughness: 0.5, metalness: 0,
+    edge: '#3c3c3a', accent: '#00d4ec', roughness: 0.18, metalness: 0,
   },
 ];
 
