@@ -502,6 +502,9 @@ export class GardenDevices {
     })
   }
 
+  /** The lifted water takes the chosen water colour. */
+  setTint(color: THREE.Color): void { this.bucketWater.color.copy(color).lerp(new THREE.Color(0x9adbe0), 0.35) }
+
   dispose(): void {
     for (const geometry of this.geometries) geometry.dispose()
     this.potWater.dispose(); for (const shape of this.pocketShapes.values()) shape.dispose(); this.flightMaterial.dispose()
