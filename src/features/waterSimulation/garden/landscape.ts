@@ -3,6 +3,7 @@ import type { CompiledVessel, GardenLayout } from './layout'
 import {
   boundsOf, offset, polygon, rasterize, regionArea, regionContains, regions, strokes, union, type Bounds, type Region, type Ring, type Shape2, type Vec2,
 } from './polygon'
+import { writeHeight } from './materials'
 import { boulderGeometry, createStoneMaterial } from './plants'
 import { TIPPER_ARM, TIPPER_RADIUS, tipperLowest } from './mechanics'
 
@@ -539,7 +540,7 @@ function createLawnMaterial(uniforms: GroundUniforms): THREE.MeshStandardMateria
         reflectedLight.directDiffuse *= mix(1.0, landContact, 0.25);`)
   }
   material.customProgramCacheKey = () => 'garden-lawn-v1'
-  return material
+  return writeHeight(material)
 }
 
 /** The cut side of the slab: an overhang of turf, soil, then bedded stone. */
@@ -585,7 +586,7 @@ function createSlabMaterial(uniforms: GroundUniforms): THREE.MeshStandardMateria
         reflectedLight.indirectDiffuse *= shelter;`)
   }
   material.customProgramCacheKey = () => 'garden-slab-v1'
-  return material
+  return writeHeight(material)
 }
 
 /** Tufts take the colour of the turf they grow from, dark at the root. */
@@ -604,8 +605,8 @@ function createTuftMaterial(uniforms: GroundUniforms): THREE.MeshStandardMateria
       // Both faces of a blade are lit like the lawn it stands in.
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
   }
-  material.customProgramCacheKey = () => 'garden-tufts-v1'
-  return material
+  material.customProgramCacheKey = () => 'garden-lawn-tufts-v1'
+  return writeHeight(material)
 }
 
 /** Contact shading of the island on the studio floor is measured this far out (m). */

@@ -3,6 +3,7 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import type { PlantKind } from './designs'
 import type { GardenLayout } from './layout'
 import type { SurfacePlan } from './physics/surface'
+import { writeHeight } from './materials'
 import { regionContains, type Vec2 } from './polygon'
 import type { GardenSnapshot } from './simulation'
 import { createTuftMaterial, tuftGeometry, tuftGroup, type TuftKind, type TuftPlacement } from './tufts'
@@ -176,7 +177,7 @@ export function createStoneMaterial(moss = 0.5): THREE.MeshStandardMaterial {
         normal = normalize(normal + (vec3(stoneNoise(vStone * 31.0), stoneNoise(vStone * 31.0 + 7.0), stoneNoise(vStone * 31.0 + 19.0)) - 0.5) * 0.45 * stoneFine);`)
   }
   material.customProgramCacheKey = () => 'garden-stone-v2'
-  return material
+  return writeHeight(material)
 }
 
 /** A floating lotus leaf of unit radius: a notched dish with a lifted rim. */
@@ -693,8 +694,8 @@ export class GardenPlants {
   }
 
   build(): void {
-    const matt = createLeafMaterial('matt leaves', 0.8, 0.07), thin = createLeafMaterial('thin leaves', 0.6, 0.16), solid = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true, envMapIntensity: 0.5 })
-    const stone = createStoneMaterial(0.55), light = new THREE.MeshBasicMaterial({ color: 0xffffff })
+    const matt = writeHeight(createLeafMaterial('matt leaves', 0.8, 0.07)), thin = writeHeight(createLeafMaterial('thin leaves', 0.6, 0.16)), solid = writeHeight(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true, envMapIntensity: 0.5 }))
+    const stone = createStoneMaterial(0.55), light = writeHeight(new THREE.MeshBasicMaterial({ color: 0xffffff }))
     this.disposables.push(matt, thin, solid, stone, light)
     const kinds: Record<string, [() => THREE.BufferGeometry, THREE.Material]> = {
       'foliage-cushions': [cushionGeometry, solid],

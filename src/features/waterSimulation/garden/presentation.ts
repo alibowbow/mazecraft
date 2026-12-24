@@ -11,7 +11,7 @@ import { sceneColorFor } from './post'
 import { CinematicDirector, frontCell, type FrontCells } from './cinematic'
 import { GardenFloaters } from './floaters3d'
 import type { Listener } from './sound'
-import { createCeramicMaterial, createGardenUniforms, createGlazeUniforms, createWallDepthMaterial, createWaterMaterial, type GardenUniforms } from './materials'
+import { createCeramicMaterial, createGardenUniforms, createGlazeUniforms, createWallDepthMaterial, createWaterMaterial, writeHeight, type GardenUniforms } from './materials'
 import { shoreField } from './shore'
 import { buildBedSurface, buildWaterSurface } from './surfaceMesh'
 import { GardenShadows } from './shadows'
@@ -95,7 +95,7 @@ export class GardenPresentation3D {
   private readonly groundBackground: THREE.IUniform<THREE.Color>
   /** Water standing in the source bowl, buckets and pots. */
   private readonly vesselWater: ReturnType<typeof createVesselWaterMaterial>
-  private readonly soilMaterial = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 })
+  private readonly soilMaterial = writeHeight(new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 }))
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly materials: THREE.Material[] = []
   private readonly falls: GardenFalls
@@ -222,8 +222,8 @@ export class GardenPresentation3D {
     this.uniforms.uOwner.value = owner
     mesh(solids.trim, this.trimMaterial, 'garden-spouts-and-tower')
     if (solids.planterSoil) mesh(solids.planterSoil, this.soilMaterial, 'garden-planter-soil', false)
-    const brass = new THREE.MeshPhysicalMaterial({ color: 0xd4b780, metalness: 1, roughness: 0.34, envMapIntensity: 1.1 })
-    const opening = new THREE.MeshBasicMaterial({ color: 0x0b1416, side: THREE.DoubleSide })
+    const brass = writeHeight(new THREE.MeshPhysicalMaterial({ color: 0xd4b780, metalness: 1, roughness: 0.34, envMapIntensity: 1.1 }))
+    const opening = writeHeight(new THREE.MeshBasicMaterial({ color: 0x0b1416, side: THREE.DoubleSide }))
     this.materials.push(brass, opening)
     mesh(solids.brass, brass, 'garden-brass-pipe-and-drains')
     mesh(solids.openings, opening, 'garden-pipe-bore-and-drain-holes', false)

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { writeHeight } from './materials'
 import { FLOATER_KINDS, FLOATER_SPECS, type FloaterKind } from './physics/floaters'
 
 const CAPACITY = 40
@@ -51,7 +52,7 @@ function floaterGeometry(kind: FloaterKind): THREE.BufferGeometry {
 export class GardenFloaters {
   readonly group = new THREE.Group()
   private readonly parts: Part[] = []
-  private readonly material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.2 })
+  private readonly material = writeHeight(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.2 }))
   private readonly matrix = new THREE.Matrix4()
   private readonly position = new THREE.Vector3()
   private readonly rotation = new THREE.Quaternion()

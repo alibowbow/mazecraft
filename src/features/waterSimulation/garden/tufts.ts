@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { writeHeight } from './materials'
 
 /**
  * Low planting: arching grass, closed fern crowns, clipped shrubs and flower
@@ -232,5 +233,5 @@ export function createTuftMaterial(): THREE.MeshStandardMaterial {
         #endif`)
   }
   material.customProgramCacheKey = () => 'garden-tufts-v1'
-  return material
+  return writeHeight(material)
 }
