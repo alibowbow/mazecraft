@@ -23,7 +23,8 @@ const smooth = (edge0: number, edge1: number, x: number) => {
  * in memory; no image download.
  */
 export function createGardenSky(renderer: THREE.WebGLRenderer, options: SkyOptions): THREE.WebGLRenderTarget {
-  const width = 512, height = 256, pixels = new Float32Array(width * height * 4)
+  // Half floats: many phones cannot filter 32-bit ones, and would see a black sky.
+  const width = 512, height = 256, pixels = new Uint16Array(width * height * 4), half = THREE.DataUtils.toHalfFloat
   const sun = new THREE.Vector3(...options.sun).normalize(), haze = options.haze ?? 0.45, { warmth } = options
   const direction = new THREE.Vector3()
   // Radiances are balanced against the key light so that open shade keeps
@@ -68,12 +69,12 @@ export function createGardenSky(renderer: THREE.WebGLRenderer, options: SkyOptio
     const window = Math.exp(-((across / 0.34) ** 4) - ((up - 0.36) / 0.2) ** 4) * (1.5 - 0.6 * haze)
     const glow = toSun ** 18 * 0.3 * (1 + warmth) + toSun ** 300 * 4 + toSun ** 2500 * 26 * (1 - 0.8 * smooth(0.7, 1, haze))
     const index = (y * width + x) * 4
-    pixels[index] = color.r + options.sunColor.r * glow + window
-    pixels[index + 1] = color.g + options.sunColor.g * glow + window * 0.97
-    pixels[index + 2] = color.b + options.sunColor.b * glow + window * 0.93
-    pixels[index + 3] = 1
+    pixels[index] = half(color.r + options.sunColor.r * glow + window)
+    pixels[index + 1] = half(color.g + options.sunColor.g * glow + window * 0.97)
+    pixels[index + 2] = half(color.b + options.sunColor.b * glow + window * 0.93)
+    pixels[index + 3] = half(1)
   }
-  const hdr = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.FloatType)
+  const hdr = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.HalfFloatType)
   hdr.colorSpace = THREE.LinearSRGBColorSpace
   hdr.mapping = THREE.EquirectangularReflectionMapping
   hdr.minFilter = hdr.magFilter = THREE.LinearFilter

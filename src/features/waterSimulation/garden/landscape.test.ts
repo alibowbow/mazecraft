@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { GardenDesign, GardenId } from './designs'
 import { compileCraft, craftTemplates } from './craft'
 import { compileGarden, gardenLayout } from './layout'
-import { buildTerrain, ISLAND_THICKNESS, RIM_CLEARANCE } from './landscape'
+import { buildTerrain, ISLAND_THICKNESS, RIM_CLEARANCE, steppingStones } from './landscape'
 import { CHANNEL_BOTTOM, resample, tangents } from './geometry'
 import { regionContains, type Vec2 } from './polygon'
 import { TIPPER_ARM, TIPPER_RADIUS, tipperLowest } from './mechanics'
@@ -81,6 +81,16 @@ describe.each(designs)('landscape of %s', (_, design) => {
     }
     for (const tipper of layout.tippers) for (const along of [-TIPPER_ARM, 0, TIPPER_ARM * 0.6]) for (const across of [-TIPPER_RADIUS, TIPPER_RADIUS]) {
       expect(ground(tipper.pivot, tipper.direction, along, across), `tipper ${tipper.index}`).toBeLessThan(Math.max(0.02, tipperLowest(tipper) - 0.05))
+    }
+  })
+
+  it('never cuts an authored path off at the island\'s edge', () => {
+    const { landscape } = layout.design, edgeless = { ...terrain, inland: terrain.inland.map(() => 9) }
+    for (const points of landscape?.paths ?? []) {
+      const alone = { ...layout, design: { ...layout.design, landscape: { ...landscape, paths: [points] } } }
+      const stones = steppingStones(alone, terrain)
+      expect(stones.length).toBeGreaterThan(3)
+      expect(stones.length).toBe(steppingStones(alone, edgeless).length)
     }
   })
 
