@@ -3,10 +3,11 @@ import * as THREE from 'three'
 /**
  * Post-processing for the water gardens, in the order a film camera would:
  * the scene is rendered once into a multisampled half-float (HDR) target,
- * then ambient occlusion is estimated from its depth, bright highlights
- * bloom through a mip chain, and one composite pass exposes, tone maps,
- * grades and dithers the image for the screen. There is no vignette: the
- * backdrop must meet the page colour at the canvas edge without a seam.
+ * where ambient occlusion is estimated from its depth and laid on before the
+ * falls are drawn, bright highlights bloom through a mip chain, and one
+ * composite pass exposes, tone maps, grades and dithers the image for the
+ * screen. There is no vignette: the backdrop must meet the page colour at the
+ * canvas edge without a seam.
  *
  * Tiers trade cost for detail; the renderer steps down when frames run long.
  *   3: 4× MSAA, 16-sample AO, 5-level bloom
@@ -52,8 +53,7 @@ const VIEW_GLSL = /* glsl */ `
   vec3 viewAt(vec2 uv, float depth) {
     vec4 p = uProjectionInverse * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
     return p.xyz / p.w;
-  }
-  float interleavedNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }`
+  }`
 
 /**
  * Scalable ambient obscurance on a disk of view-space radius uRadius. Every
@@ -150,6 +150,44 @@ const BLUR_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(dot(sum / max(total, 1e-3), found) / dot(found, vec4(1.0)), centre.g, 0.0, 1.0);
   }`
 
+/** Lays the occlusion over the scene (multiplied). */
+const OCCLUDE_FRAGMENT = /* glsl */ `
+  ${VIEW_GLSL}
+  uniform sampler2D tAo;
+  uniform mat4 uProjection;
+  uniform vec2 uAoSize;
+  uniform float uAoStrength;
+  varying vec2 vUv;
+  // Joint bilateral upsample: the half-resolution AO texels that lie at this
+  // pixel's depth count, so occlusion never bleeds across silhouettes.
+  float occlusion(float z) {
+    // Each half-resolution texel was measured at the lower left of its four.
+    vec2 p = gl_FragCoord.xy * 0.5 - 0.25;
+    vec2 f = fract(p);
+    ivec2 base = ivec2(floor(p)), size = ivec2(uAoSize) - 1;
+    float sum = 0.0, total = 0.0;
+    for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+      vec2 s = texelFetch(tAo, clamp(base + ivec2(i, j), ivec2(0), size), 0).rg;
+      float w = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y) + 1e-4;
+      w /= 1e-3 + abs(s.g - z) * 40.0;
+      sum += s.r * w; total += w;
+    }
+    return sum / total;
+  }
+  void main() {
+    float depth = texture2D(tDepth, vUv).r;
+    if (depth >= 1.0) discard;
+    vec3 p = viewAt(vUv, depth);
+    // Light that has bounced around a cavity takes on a little warmth.
+    float open = mix(1.0, occlusion(-p.z), uAoStrength);
+    gl_FragColor = vec4(mix(vec3(open), vec3(1.0), vec3(0.06, 0.03, 0.0) * (1.0 - open)), 1.0);
+    // Along an edge it falls on the samples of the surface it was measured on,
+    // however that slopes across the pixel, and not on what stands in front.
+    float pixel = (uProjection * vec4(p, 1.0)).w / (uProjection[1][1] * uAoSize.y);
+    vec4 nearer = uProjection * vec4(p.xy, p.z + 0.01 + 6.0 * pixel, 1.0);
+    gl_FragDepth = nearer.z / nearer.w * 0.5 + 0.5;
+  }`
+
 const LUMA = 'vec3(0.2126, 0.7152, 0.0722)'
 
 /** 13-tap downsample; the first level also thresholds with a firefly-safe Karis average. */
@@ -197,12 +235,8 @@ const UP_FRAGMENT = /* glsl */ `
   }`
 
 const COMPOSITE_FRAGMENT = /* glsl */ `
-  ${VIEW_GLSL}
   uniform sampler2D tScene;
-  uniform sampler2D tAo;
   uniform sampler2D tBloom;
-  uniform vec2 uAoSize;
-  uniform float uAoStrength;
   uniform float uBloomStrength;
   uniform float uExposure;
   uniform float uSaturation;
@@ -211,6 +245,7 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform vec3 uHighlightTint;
   varying vec2 vUv;
 
+  float interleavedNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
   vec3 neutral(vec3 color) {
     const float start = 0.8 - 0.04;
     const float desaturation = 0.15;
@@ -229,32 +264,8 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
     c = clamp(c, 0.0, 1.0);
     return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
   }
-  // Joint bilateral upsample: the half-resolution AO texels that lie at this
-  // pixel's depth count, so occlusion never bleeds across silhouettes.
-  float occlusion(float z) {
-    // Each half-resolution texel was measured at the lower left of its four.
-    vec2 p = gl_FragCoord.xy * 0.5 - 0.25;
-    vec2 f = fract(p);
-    ivec2 base = ivec2(floor(p)), size = ivec2(uAoSize) - 1;
-    float sum = 0.0, total = 0.0;
-    for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
-      vec2 s = texelFetch(tAo, clamp(base + ivec2(i, j), ivec2(0), size), 0).rg;
-      float w = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y) + 1e-4;
-      w /= 1e-3 + abs(s.g - z) * 40.0;
-      sum += s.r * w; total += w;
-    }
-    return sum / total;
-  }
   void main() {
     vec3 color = texture2D(tScene, vUv).rgb;
-    #if AO_ENABLED
-      float depth = texture2D(tDepth, vUv).r;
-      if (depth < 1.0) {
-        // Light that has bounced around a cavity takes on a little warmth.
-        float open = mix(1.0, occlusion(-viewAt(vUv, depth).z), uAoStrength);
-        color *= mix(vec3(open), vec3(1.0), vec3(0.06, 0.03, 0.0) * (1.0 - open));
-      }
-    #endif
     color = color * uExposure + texture2D(tBloom, vUv).rgb * uBloomStrength;
     color = neutral(color);
     float luma = dot(color, ${LUMA});
@@ -353,6 +364,9 @@ const halfFloatTarget = (width: number, height: number, filter: THREE.Magnificat
   depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
 })
 
+/** Drawn after the pools and the water in vessels, before the falls (5) and their spray. */
+const OCCLUSION_ORDER = 4.5
+
 export class GardenPost {
   private spec: TierSpec
   private width = 0
@@ -370,9 +384,11 @@ export class GardenPost {
   private readonly downMaterial: THREE.ShaderMaterial
   private readonly upMaterial: THREE.ShaderMaterial
   private compositeMaterial: THREE.ShaderMaterial
+  private readonly occluder: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
 
   constructor(private readonly renderer: THREE.WebGLRenderer, readonly tier: Exclude<PostTier, 0>) {
-    this.spec = TIERS[tier]
+    // Where the target resolves itself, its depth cannot be read halfway through the scene.
+    this.spec = renderer.extensions.has('WEBGL_multisampled_render_to_texture') ? { ...TIERS[tier], ao: 0 } : TIERS[tier]
     const geometry = new THREE.BufferGeometry()
     // One oversized triangle covers the screen without a diagonal seam.
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3))
@@ -388,6 +404,11 @@ export class GardenPost {
     this.quad = new THREE.Mesh(geometry, this.compositeMaterial)
     this.quad.frustumCulled = false
     this.quadScene.add(this.quad)
+    this.occluder = new THREE.Mesh(geometry, this.createOccludeMaterial())
+    this.occluder.name = 'garden-occlusion'
+    this.occluder.frustumCulled = false
+    this.occluder.renderOrder = OCCLUSION_ORDER
+    this.occluder.onBeforeRender = (_renderer, _scene, camera) => this.measureOcclusion(camera)
     this.sceneTarget = this.createSceneTarget(1, 1)
     this.aoTarget = halfFloatTarget(1, 1, THREE.NearestFilter)
     this.aoBlur = halfFloatTarget(1, 1, THREE.NearestFilter)
@@ -407,23 +428,34 @@ export class GardenPost {
     }, { AO_SAMPLES: Math.max(1, this.spec.ao) })
   }
 
+  private createOccludeMaterial(): THREE.ShaderMaterial {
+    const material = this.material(OCCLUDE_FRAGMENT, {
+      tDepth: { value: null }, tAo: { value: null }, uProjection: { value: new THREE.Matrix4() }, uProjectionInverse: { value: new THREE.Matrix4() },
+      uAoSize: { value: new THREE.Vector2(1, 1) }, uAoStrength: { value: GRADE.aoStrength },
+    })
+    material.setValues({
+      transparent: true, depthTest: true, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    })
+    return material
+  }
+
   private createCompositeMaterial(): THREE.ShaderMaterial {
     return this.material(COMPOSITE_FRAGMENT, {
-      tScene: { value: null }, tDepth: { value: null }, tAo: { value: null }, tBloom: { value: null },
-      uProjectionInverse: { value: new THREE.Matrix4() }, uAoSize: { value: new THREE.Vector2(1, 1) },
-      uAoStrength: { value: GRADE.aoStrength }, uBloomStrength: { value: GRADE.bloomStrength }, uExposure: { value: 1 },
+      tScene: { value: null }, tBloom: { value: null }, uBloomStrength: { value: GRADE.bloomStrength }, uExposure: { value: 1 },
       uSaturation: { value: GRADE.saturation }, uContrast: { value: GRADE.contrast },
       uShadowTint: { value: new THREE.Vector3(...GRADE.shadowTint) }, uHighlightTint: { value: new THREE.Vector3(...GRADE.highlightTint) },
-    }, { AO_ENABLED: this.spec.ao > 0 ? 1 : 0 })
+    })
   }
 
   private createSceneTarget(width: number, height: number): THREE.WebGLRenderTarget {
     const target = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-      depthBuffer: true, stencilBuffer: false, generateMipmaps: false,
+      depthBuffer: true, stencilBuffer: false, generateMipmaps: false, resolveDepthBuffer: false,
       samples: Math.min(this.spec.samples, this.renderer.capabilities.maxSamples),
     })
-    target.depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType)
+    // Only the occlusion reads the depth, and resolves it when it does.
+    if (this.spec.ao > 0) target.depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType)
     target.texture.name = 'garden-hdr-scene'
     return target
   }
@@ -453,33 +485,55 @@ export class GardenPost {
     this.renderer.render(this.quadScene, this.quadCamera)
   }
 
+  /**
+   * Occlusion of what has been drawn so far: the solid scene and the pools. The
+   * falls, all holes and clear skin, come after it. Seen by it they would darken
+   * whatever shows through and beside them, and it would dull their own white.
+   */
+  private measureOcclusion(camera: THREE.Camera): void {
+    const { renderer, sceneTarget } = this
+    const gl = renderer.getContext() as WebGL2RenderingContext
+    const { __webglMultisampledFramebuffer: drawn, __webglFramebuffer: resolved } = renderer.properties.get(sceneTarget) as Record<string, WebGLFramebuffer>
+    renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, drawn)
+    renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolved)
+    gl.blitFramebuffer(0, 0, this.width, this.height, 0, 0, this.width, this.height, gl.DEPTH_BUFFER_BIT, gl.NEAREST)
+    renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+
+    const ao = this.aoMaterial.uniforms
+    ao.tDepth.value = sceneTarget.depthTexture
+    ao.uProjection.value.copy(camera.projectionMatrix)
+    ao.uProjectionInverse.value.copy(camera.projectionMatrixInverse)
+    ao.uDepthTexel.value.set(1 / this.width, 1 / this.height)
+    ao.uOrtho.value = (camera as THREE.OrthographicCamera).isOrthographicCamera ? 1 : 0
+    this.pass(this.aoMaterial, this.aoTarget)
+    const blur = this.blurMaterial.uniforms
+    blur.uOrtho.value = ao.uOrtho.value
+    blur.tInput.value = this.aoTarget.texture
+    blur.uStep.value.set(1 / this.aoTarget.width, 0)
+    this.pass(this.blurMaterial, this.aoBlur)
+    blur.tInput.value = this.aoBlur.texture
+    blur.uStep.value.set(0, 1 / this.aoTarget.height)
+    this.pass(this.blurMaterial, this.aoTarget)
+
+    const occlude = this.occluder.material.uniforms
+    occlude.tDepth.value = sceneTarget.depthTexture
+    occlude.tAo.value = this.aoTarget.texture
+    occlude.uAoSize.value.set(this.aoTarget.width, this.aoTarget.height)
+    occlude.uProjection.value.copy(camera.projectionMatrix)
+    occlude.uProjectionInverse.value.copy(camera.projectionMatrixInverse)
+    renderer.setRenderTarget(sceneTarget)
+  }
+
   render(scene: THREE.Scene, camera: THREE.Camera, exposure: number): void {
     const renderer = this.renderer
     const size = renderer.getDrawingBufferSize(new THREE.Vector2())
     this.setSize(size.x, size.y)
     renderer.setRenderTarget(this.sceneTarget)
+    if (this.spec.ao > 0) scene.add(this.occluder)
     renderer.render(scene, camera)
+    scene.remove(this.occluder)
     const shadows = renderer.shadowMap.enabled
     renderer.shadowMap.enabled = false
-    const depth = this.sceneTarget.depthTexture
-
-    if (this.spec.ao > 0) {
-      const ao = this.aoMaterial.uniforms
-      ao.tDepth.value = depth
-      ao.uProjection.value.copy(camera.projectionMatrix)
-      ao.uProjectionInverse.value.copy(camera.projectionMatrixInverse)
-      ao.uDepthTexel.value.set(1 / this.width, 1 / this.height)
-      ao.uOrtho.value = (camera as THREE.OrthographicCamera).isOrthographicCamera ? 1 : 0
-      this.pass(this.aoMaterial, this.aoTarget)
-      const blur = this.blurMaterial.uniforms
-      blur.uOrtho.value = ao.uOrtho.value
-      blur.tInput.value = this.aoTarget.texture
-      blur.uStep.value.set(1 / this.aoTarget.width, 0)
-      this.pass(this.blurMaterial, this.aoBlur)
-      blur.tInput.value = this.aoBlur.texture
-      blur.uStep.value.set(0, 1 / this.aoTarget.height)
-      this.pass(this.blurMaterial, this.aoTarget)
-    }
 
     const down = this.downMaterial.uniforms
     let source = this.sceneTarget.texture, sourceWidth = this.width, sourceHeight = this.height
@@ -503,12 +557,8 @@ export class GardenPost {
 
     const composite = this.compositeMaterial.uniforms
     composite.tScene.value = this.sceneTarget.texture
-    composite.tDepth.value = depth
-    composite.tAo.value = this.aoTarget.texture
-    composite.uAoSize.value.set(this.aoTarget.width, this.aoTarget.height)
     composite.tBloom.value = coarse.texture
     composite.uBloomStrength.value = GRADE.bloomStrength / this.down.length
-    composite.uProjectionInverse.value.copy(camera.projectionMatrixInverse)
     composite.uExposure.value = exposure
     this.pass(this.compositeMaterial, null)
     renderer.shadowMap.enabled = shadows
@@ -520,7 +570,7 @@ export class GardenPost {
       target.dispose()
     }
     this.quad.geometry.dispose()
-    for (const material of [this.aoMaterial, this.blurMaterial, this.downMaterial, this.upMaterial, this.compositeMaterial]) material.dispose()
+    for (const material of [this.aoMaterial, this.blurMaterial, this.downMaterial, this.upMaterial, this.compositeMaterial, this.occluder.material]) material.dispose()
   }
 }
 

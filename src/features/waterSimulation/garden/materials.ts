@@ -564,6 +564,12 @@ const IMPACT_GLSL = /* glsl */ `
     float l2 = dot(line, line);
     return l2 > 1e-6 ? d - line * clamp(dot(d, line) / l2, -1.0, 1.0) : d;
   }
+  /**
+   * Whether water at height z is what landing i falls on (0–1). It carries its
+   * pool's mean level, and at its foot the water stands up to 0.15 m higher;
+   * pools above and below the falls are more than 0.4 m apart.
+   */
+  float impactOn(int i, float z) { return 1.0 - smoothstep(0.16, 0.3, abs(uImpactLines[i].z - z)); }
 `
 
 function applyWaterSurface(fragmentShader: string): string {
@@ -650,10 +656,11 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
         // Rings run out from every fall that lands in this water.
         for (int i = 0; i < ${MAX_IMPACTS}; i++) {
           if (i >= uImpactCount) break;
-          if (abs(uImpactLines[i].z - poolLevel) > 0.06) continue;
+          float on = impactOn(i, poolLevel);
+          if (on <= 0.0) continue;
           vec2 d = impactOffset(i, position.xy);
           float r = length(d) + 1e-4;
-          float envelope = exp(-r * 2.6) * smoothstep(0.0, 0.06, r) * uImpacts[i].w * 0.0045 * offBank;
+          float envelope = exp(-r * 2.6) * smoothstep(0.0, 0.06, r) * uImpacts[i].w * on * 0.0045 * offBank;
           float arg = r * 26.0 - uGardenTime * 11.0;
           waveHeight += sin(arg) * envelope;
           waveGrad += d / r * cos(arg) * 26.0 * envelope;
@@ -699,9 +706,10 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
         vec2 ringSlope = vec2(0.0);
         for (int i = 0; i < ${MAX_IMPACTS}; i++) {
           if (i >= uImpactCount) break;
-          if (abs(uImpactLines[i].z - vGardenWorld.z) > 0.07) continue;
+          float on = impactOn(i, vGardenWorld.z);
+          if (on <= 0.0) continue;
           vec2 d = impactOffset(i, vGardenWorld.xy);
-          float distance = length(d), r = distance / max(uImpacts[i].z, 0.03), strength = uImpacts[i].w;
+          float distance = length(d), r = distance / max(uImpacts[i].z, 0.03), strength = uImpacts[i].w * on;
           // White only where it lands, then a fringe that thins out quickly.
           float landing = exp(-r * r * 1.4) * strength;
           // Strands land unevenly, now here and now there.
@@ -722,7 +730,7 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
         ${WATER_COLOR_GLSL}
         waterSlope += ringSlope;`))
   }
-  material.customProgramCacheKey = () => 'garden-water-v15'
+  material.customProgramCacheKey = () => 'garden-water-v16'
   return material
 }
 
