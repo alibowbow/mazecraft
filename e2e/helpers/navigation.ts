@@ -33,8 +33,10 @@ export async function enterProjectEditor(page: Page): Promise<void> {
   await expect(editor.or(studio).or(resume)).toBeVisible({ timeout: process.env.CI ? waterStartupTimeout : 5_000 })
   if (await editor.isVisible()) return
   // A reload lands on the home, which offers the recovered project.
+  // An import passes through the home on its way to the editor, though: then
+  // the button is gone again before it can be pressed, and there is no need to.
   if (await resume.isVisible()) {
-    await resume.click()
+    await resume.click({ timeout: 5_000 }).catch(async error => { if (!(await editor.isVisible())) throw error })
     await expect(editor).toBeVisible()
     return
   }

@@ -207,5 +207,12 @@ describe.each(GARDEN_IDS)('%s water garden', { timeout: 120_000 }, id => {
     const reset = simulation.snapshot()
     expect(reset.diagnostics.time).toBe(0)
     expect(reset.diagnostics.stored).toBe(0)
+    // Nothing of the first run is left: it goes as it would in a new garden.
+    const fresh = new GardenSimulation(layout, grid)
+    for (let step = 0; step < 40; step++) { simulation.advance(0.25, 1); fresh.advance(0.25, 1) }
+    const again = simulation.snapshot(), first = fresh.snapshot()
+    expect(again.diagnostics.massError / again.diagnostics.injected).toBeLessThan(1e-9)
+    expect(again.diagnostics.stored).toBe(first.diagnostics.stored)
+    expect(Array.from(again.garden.levels)).toEqual(Array.from(first.garden.levels))
   })
 })

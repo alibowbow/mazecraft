@@ -491,12 +491,14 @@ export function compileCraft(course: CraftCourse): CraftResult {
   }
   const drainCentre = along(cursor.landing, DIRS[cursor.heading], [0, 0], 0.3, 0)
   const drainBox = boxOf(circle(drainCentre[0], drainCentre[1], 1.15))
+  // Never far below what pours into it: from high up a jet would clear the pond.
+  const pondFloor = Math.max(0.04, cursor.maxTop - 1.6)
   const drainClash = boxes.slice(0, -1).findIndex(earlier => earlier.some(a => overlaps(a, drainBox, 0.05)))
   if (drainClash >= 0) {
     return fail(finish, 'finish-clash', '종착 연못이 앞의 장치와 겹쳐요. 마지막 장치의 방향을 바꿔 보세요.', { boxes: [drainBox], clashWith: drainClash - 1 })
   }
-  plan.parts.push({ module: finish, boxes: [drainBox], top: 0.56 })
-  vessels.push(roundBasin('receiving-basin', drainCentre, 0.95, 0.04, 0.56, 0.4, { drain: { crest: 0.12, width: 2.0, at: drainCentre } }))
+  plan.parts.push({ module: finish, boxes: [drainBox], top: pondFloor + 0.52 })
+  vessels.push(roundBasin('receiving-basin', drainCentre, 0.95, pondFloor, 0.56, 0.4, { drain: { crest: 0.12, width: 2.0, at: drainCentre } }))
   boxes.push([drainBox])
   // A few plants where there is room, beside the course.
   const plants: GardenDesign['plants'] = []

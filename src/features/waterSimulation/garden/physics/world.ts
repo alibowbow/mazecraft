@@ -26,6 +26,8 @@ export const TICK = 1 / 120
 const BASIN_STEP = 1 / 60
 /** Radius over which falling water spreads as it lands (m). */
 const LANDING_BLUR = 0.14
+/** A lift's sump: how far below its rim the overflow pipe opens, and the pipe's girth (m). */
+const SUMP_FREEBOARD = 0.2, SUMP_PIPE = 1.5
 /** Share of a lip's width its sheet still has when it lands (it necks in as it falls). */
 const SHEET = 0.8
 
@@ -198,7 +200,7 @@ export class PhysicsWorld {
       if (lift.kind === 'screw') {
         this.norias.push(new ScrewLift(lift.length ?? 4, lift.radius, SCREW_PITCH, lift.incline ?? Math.PI / 6, SCREW_TURNS))
         const sump = layout.pools[lift.pool]
-        this.drains.push({ edge: -1, domain, cells: this.domains[domain].pools.get(lift.pool)!, crest: sump.brim - 0.14, perimeter: 0.6 })
+        this.drains.push({ edge: -1, domain, cells: this.domains[domain].pools.get(lift.pool)!, crest: sump.brim - SUMP_FREEBOARD, perimeter: SUMP_PIPE })
         this.noriaIntakes.push({ domain, cells: this.cellsNear(domain, lift.center, 0.5), trough: this.channelOf[lift.edge], pourCell: 0 })
         continue
       }
@@ -220,7 +222,7 @@ export class PhysicsWorld {
       }
       // The sump's overflow pipe: whatever the pots cannot keep up with.
       const sump = layout.pools[lift.pool]
-      this.drains.push({ edge: -1, domain, cells: this.domains[domain].pools.get(lift.pool)!, crest: sump.brim - 0.14, perimeter: 0.6 })
+      this.drains.push({ edge: -1, domain, cells: this.domains[domain].pools.get(lift.pool)!, crest: sump.brim - SUMP_FREEBOARD, perimeter: SUMP_PIPE })
       const trough = this.channelOf[lift.edge]
       const pour = this.noriaPour(lift.index)
       this.noriaIntakes.push({ domain, cells: Int32Array.from(cells.length ? cells : this.cellsNear(domain, lift.center, 0.6)), trough, pourCell: this.channels[trough].cellNear(pour[0], pour[1]) })
@@ -453,8 +455,9 @@ export class PhysicsWorld {
   /**
    * Find the first surface below `z` under the plan point: a basin's water
    * or bed, or the top of a wall (from which the water splashes into that
-   * basin). The answer is left in `hitDomain` and `hitSurface`; `walled`
-   * tells that a wall rises there higher than `z`.
+   * basin). A point already under water is met where it is. The answer is
+   * left in `hitDomain` and `hitSurface`; `walled` tells that a wall rises
+   * there higher than `z`.
    */
   private surfaceBelow(x: number, y: number, z: number, except: number): boolean {
     this.hitDomain = -1; this.walled = false
@@ -467,7 +470,10 @@ export class PhysicsWorld {
       if (!grid.solid[cell]) surface = grid.bed[cell] + grid.h[cell]
       else if (domain.cover[cell] === 0) continue
       else if (domain.cover[cell] === 2 && !this.layout.vessels[domain.vessel].footprint.some(region => regionContains(region, [x, y]))) continue
-      if (surface >= z - 1e-3) { if (grid.solid[cell]) this.walled = true }
+      if (surface >= z - 1e-3) {
+        if (grid.solid[cell]) this.walled = true
+        else if (grid.bed[cell] < z) { this.hitDomain = d; this.hitSurface = z }
+      }
       else if (this.hitDomain < 0 || surface > this.hitSurface) { this.hitDomain = d; this.hitSurface = surface }
     }
     return this.hitDomain >= 0

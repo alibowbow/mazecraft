@@ -547,6 +547,8 @@ export class ShallowWaterGrid {
   reset(): void {
     this.h.fill(0); this.u.fill(0); this.v.fill(0); this.qx.fill(0); this.qy.fill(0)
     this.cqx.fill(0); this.cqy.fill(0); this.kqx.fill(0); this.kqy.fill(0)
+    // Faces read the surface of cells beyond the active tiles too: all dry again.
+    this.eta.set(this.bed)
     this.active.fill(0); this.runCount = 0
     this.untilSurvey = 0; this.highest = -Infinity; this.speed = 0
   }
