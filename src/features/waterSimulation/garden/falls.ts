@@ -304,7 +304,7 @@ export class GardenFalls {
           const first = edge.points[0], last = edge.points[edge.points.length - 1]
           const length = Math.hypot(last[0] - first[0], last[1] - first[1]) || 1, half = edge.width * 0.48 / length
           this.land((first[0] + last[0]) / 2 + edge.normal[0] * sign * 0.14, (first[1] + last[1]) / 2 + edge.normal[1] * sign * 0.14, lower,
-            [(last[0] - first[0]) * half, (last[1] - first[1]) * half], 0.06, strength * (0.3 + drop * 1.5))
+            [(last[0] - first[0]) * half, (last[1] - first[1]) * half], 0.06, strength * (0.45 + drop * 1.5))
         }
       }
     }

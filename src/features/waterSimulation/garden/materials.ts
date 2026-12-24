@@ -715,7 +715,7 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
           // Strands land unevenly, now here and now there.
           float gust = texture2D(uFoam, vGardenWorld.xy * 1.9 + uGardenTime * vec2(0.23, 0.31)).a * texture2D(uFoam, vGardenWorld.yx * 1.3 - uGardenTime * vec2(0.29, 0.17)).a;
           gust = smoothstep(0.1, 0.45, gust);
-          waterFoamBase = max(waterFoamBase, landing * (0.3 + 0.7 * gust) + exp(-r * 0.9) * strength * (0.16 + 0.3 * gust));
+          waterFoamBase = max(waterFoamBase, landing * (0.55 + 0.45 * gust) + exp(-r * 0.9) * strength * (0.16 + 0.3 * gust));
           waterChurn = max(waterChurn, landing);
           ringSlope += d / max(distance, 1e-3) * cos(distance * 58.0 - uGardenTime * 15.0) * exp(-distance * 4.2) * strength * 0.11;
         }
@@ -730,7 +730,7 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
         ${WATER_COLOR_GLSL}
         waterSlope += ringSlope;`))
   }
-  material.customProgramCacheKey = () => 'garden-water-v16'
+  material.customProgramCacheKey = () => 'garden-water-v17'
   return material
 }
 
