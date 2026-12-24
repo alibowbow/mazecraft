@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GARDEN_IDS, createGardenDesign } from './collection'
 import { compileCraft, craftTemplates } from './craft'
+import { openDepth, openSpeed } from './falls'
 import { criticalDepth } from './geometry'
 import { compileGarden, type GardenLayout } from './layout'
 import { SOURCE_FLOW } from './physics/world'
@@ -9,9 +10,6 @@ import { regionContains, type Vec2 } from './polygon'
 const G = 9.81
 /** How far the bead of a coping, and half the falling sheet, stand out from a wall's face (m). */
 const OVERHANG = 0.04
-// Depth and speed of the water over an open lip, as the falls draw it (falls.ts).
-const openDepth = (q: number, width: number) => Math.min(0.13, criticalDepth(q, width))
-const openSpeed = (q: number, width: number) => Math.min(2.2, Math.max(0.25, q / (width * Math.max(0.01, openDepth(q, width)))))
 
 interface Fall { name: string; lip: Vec2; z: number; way: Vec2; width: number; pool: number; share: number; chain?: boolean }
 

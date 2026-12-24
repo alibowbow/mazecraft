@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createFallGeometry } from './fallingWater'
+import { createFallGeometry, FEET } from './fallingWater'
 import { GardenFalls } from './falls'
 import { gardenField } from './flowField'
 import { gardenLayout } from './layout'
@@ -62,6 +62,64 @@ describe('falling water', () => {
     falls.dispose()
   })
 
+  it('ends at the walls of the pails and the seesaw it falls on, across its whole width', () => {
+    const { simulation, show, running, falls } = garden('domino'), { scoops } = gardenLayout('domino'), near = scoops.map(() => 0)
+    for (let t = 0; t < 48; t += 0.25) {
+      simulation.advance(0.25, 1)
+      if (t < 40) continue
+      show(simulation.snapshot().garden)
+      for (const { uniforms: u } of running()) {
+        if (u.uHeld.value < 0.5 || u.uPoured.value.y >= 0) continue
+        const { x, y, z } = u.uStart.value, way = u.uDirection.value, { x: out, y: down } = u.uLaunch.value
+        const reach = u.uFallWidth.value / 2 * (1 + u.uGather.value) * 0.85
+        for (let k = 0; k < FEET; k++) {
+          const aside = (2 * k / (FEET - 1) - 1) * reach, foot = u.uFeet.value[k]
+          scoops.forEach((scoop, i) => {
+            const [dx, dy] = scoop.direction, px = x - way.y * aside - scoop.at[0], py = y + way.x * aside - scoop.at[1]
+            // Its own vessel lies right behind the lip it leaves.
+            if (Math.hypot(px, py) < scoop.size * 0.6 && z > scoop.z - 0.4 && z < scoop.z + 0.4) return
+            const at = (t: number) => [px * dx + py * dy + (way.x * dx + way.y * dy) * out * t, z - down * t - 9.81 / 2 * t * t - scoop.z] as const
+            for (let n = 1; n <= 200; n++) {
+              const from = at(foot * 0.93 * (n - 1) / 200), to = at(foot * 0.93 * n / 200), t = foot * 0.93 * n / 200
+              if (Math.abs((py + way.y * out * t) * dx - (px + way.x * out * t) * dy) > scoop.width / 2) continue
+              near[i]++
+              for (const tray of falls.trays[i]) {
+                const [x0, z0, x1, z1] = tray.lips
+                // Grazing the very edge of a lip counts either way.
+                if (Math.min(Math.hypot(to[0] - x0, to[1] - z0), Math.hypot(to[0] - x1, to[1] - z1)) > 0.01) expect(tray.meets(...from, ...to), `scoop ${i}, part ${k}`).toBe(-1)
+              }
+            }
+          })
+        }
+      }
+    }
+    expect(near.filter(Boolean).length).toBeGreaterThan(2)
+    falls.dispose()
+  }, 20_000)
+
+  it('stops on the rim of the wheels it drives, whose buckets let it out below', () => {
+    for (const id of ['domino', 'split'] as const) {
+      const layout = gardenLayout(id), falls = new GardenFalls(layout, createGardenUniforms(gardenField(layout), shoreField(layout)))
+      const state = structuredClone(new GardenSimulation(layout, { rows: 8, cols: 8, activeCellCount: 64 }).snapshot().garden)
+      expect(falls.wheels.length).toBeGreaterThan(0)
+      for (const wheel of falls.wheels) {
+        expect(Math.hypot(...wheel.direction)).toBeCloseTo(1, 6)
+        state.discharge[wheel.edge] = 0.05
+      }
+      for (let k = 0; k < 40; k++) falls.update({ ...state, time: k * 0.05 }, false)
+      const feet = falls.streams.filter(stream => stream.mesh.visible).map(({ uniforms: { uStart, uLaunch, uDirection } }) => {
+        const { x: out, y: down, z: t } = uLaunch.value
+        return [uStart.value.x + uDirection.value.x * out * t, uStart.value.y + uDirection.value.y * out * t, uStart.value.z - down * t - 9.81 / 2 * t * t]
+      })
+      for (const { center, direction: [dx, dy], z, radius } of falls.wheels) {
+        const from = (p: number[]) => Math.hypot((p[0] - center[0]) * dx + (p[1] - center[1]) * dy, p[2] - z)
+        expect(feet.some(p => Math.hypot(p[0] - center[0], p[1] - center[1]) < 0.5 && p[2] > z && from(p) > radius * 0.6 && from(p) < radius)).toBe(true)
+        expect(feet.some(p => Math.hypot(p[0] - center[0], p[1] - center[1]) < 0.7 && p[2] < z)).toBe(true)
+      }
+      falls.dispose()
+    }
+  })
+
   it('keeps every stream finite while the domino garden runs', () => {
     const { simulation, show, running, falls } = garden('domino')
     let most = 0
@@ -69,7 +127,7 @@ describe('falling water', () => {
       simulation.advance(0.25, 1)
       show(simulation.snapshot().garden)
       for (const { uniforms: u } of running()) {
-        const values = [u.uStart, u.uLaunch, u.uLip, u.uPoured, u.uDirection].flatMap(({ value }) => value.toArray())
+        const values = [...[u.uStart, u.uLaunch, u.uLip, u.uPoured, u.uDirection].flatMap(({ value }) => value.toArray()), ...u.uFeet.value]
         expect(values.every(Number.isFinite)).toBe(true)
         expect(u.uLaunch.value.z).toBeLessThan(1.5)
         expect(u.uGather.value).toBeGreaterThan(-0.6)

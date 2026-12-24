@@ -503,6 +503,7 @@ const WATER_COLOR_GLSL = /* glsl */ `
   // Thin foam is a web; thick foam closes into a soft, bubbly white.
   float froth = mix(foamLace.x * 0.8 + bubbles * 0.25, foamLace.y * 0.55 + bubbles * 0.45 + 0.12, smoothstep(0.45, 1.0, waterFoam));
   waterFoam = smoothstep(1.0 - waterFoam, 1.45 - waterFoam * 0.75, froth) * smoothstep(0.02, 0.2, waterFoam) * waterFilm;
+  float waterGrain = 0.8 + 0.2 * smoothstep(0.25, 0.75, bubbles * 0.6 + foamLace.x * 0.4);
   waterSlope *= min(1.0, 0.2 / max(length(waterSlope), 1e-4));
   diffuseColor.rgb = vec3(0.94, 0.965, 0.97);
 `
@@ -547,7 +548,8 @@ const WATER_TRANSMISSION_GLSL = /* glsl */ `
       float facing = clamp(dot(waterNormal, waterView), 0.0, 1.0);
       float fresnel = (0.02 + 0.98 * pow(1.0 - facing, 5.0)) * waterFilm;
       vec3 body = (bed * absorbed * waterLight + scatter) * (1.0 - fresnel);
-      totalDiffuse = mix(body, max(totalDiffuse, body * 1.1), waterFoam);
+      // Bubbles shade one another: thick foam has a grain.
+      totalDiffuse = mix(body, max(totalDiffuse * waterGrain, body * 1.1), waterFoam);
       totalSpecular *= waterFilm * (1.0 - waterFoam * 0.8);
     }
   #endif
@@ -577,7 +579,14 @@ function applyWaterSurface(fragmentShader: string): string {
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = mix(roughnessFactor + waterChurn * 0.08, 0.62, waterFoam);`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-      normal = normalize(normal + mat3(viewMatrix) * vec3(-waterSlope, 0.0));`)
+      {
+        // Looking across it, a ripple's far side hides behind its crest: none
+        // turns so far away that it would mirror the ground instead of the sky.
+        vec3 n = inverseTransformDirection(normalize(normal + mat3(viewMatrix) * vec3(-waterSlope, 0.0)), viewMatrix);
+        vec3 v = isOrthographic ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : normalize(cameraPosition - vGardenWorld);
+        n = normalize(n + v * max(0.0, 0.55 * max(v.z, 0.0) + 0.06 - dot(n, v)));
+        normal = normalize((viewMatrix * vec4(n, 0.0)).xyz);
+      }`)
     .replace('#include <lights_physical_fragment>', SPECULAR_AA_GLSL)
     .replace('#include <transmission_fragment>', WATER_TRANSMISSION_GLSL)
 }
@@ -704,6 +713,10 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
         if (waterDepth < 0.0012 || vBank.x < -${WATER_TUCK.toFixed(3)} || vBank.y < 0.0) discard;
         float waterFoamBase = waterChurn * 0.62;
         vec2 ringSlope = vec2(0.0);
+        // Strands land unevenly, now here and now there.
+        float gust = texture2D(uFoam, vGardenWorld.xy * 1.9 + uGardenTime * vec2(0.23, 0.31)).a * texture2D(uFoam, vGardenWorld.yx * 1.3 - uGardenTime * vec2(0.29, 0.17)).a;
+        gust = smoothstep(0.1, 0.45, gust);
+        float struck = 0.0, lumps = texture2D(uFoam, vGardenWorld.xy * 2.6 + uGardenTime * vec2(-0.17, 0.26)).a * 0.6 + texture2D(uFoam, vGardenWorld.yx * 5.3 + uGardenTime * vec2(0.31, 0.22)).a * 0.4;
         for (int i = 0; i < ${MAX_IMPACTS}; i++) {
           if (i >= uImpactCount) break;
           float on = impactOn(i, vGardenWorld.z);
@@ -712,11 +725,9 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
           float distance = length(d), r = distance / max(uImpacts[i].z, 0.03), strength = uImpacts[i].w * on;
           // White only where it lands, then a fringe that thins out quickly.
           float landing = exp(-r * r * 1.4) * strength;
-          // Strands land unevenly, now here and now there.
-          float gust = texture2D(uFoam, vGardenWorld.xy * 1.9 + uGardenTime * vec2(0.23, 0.31)).a * texture2D(uFoam, vGardenWorld.yx * 1.3 - uGardenTime * vec2(0.29, 0.17)).a;
-          gust = smoothstep(0.1, 0.45, gust);
-          waterFoamBase = max(waterFoamBase, landing * (0.55 + 0.45 * gust) + exp(-r * 0.9) * strength * (0.16 + 0.3 * gust));
+          waterFoamBase = max(waterFoamBase, landing * (0.55 + 0.45 * gust) + exp(-r * 0.62) * strength * (0.3 + 0.34 * gust));
           waterChurn = max(waterChurn, landing);
+          struck = max(struck, exp(-r * r / (0.02 + 1.1 * lumps * lumps)) * smoothstep(0.35, 0.75, strength));
           ringSlope += d / max(distance, 1e-3) * cos(distance * 58.0 - uGardenTime * 15.0) * exp(-distance * 4.2) * strength * 0.11;
         }
         // Spiral arms wind into the drain.
@@ -728,9 +739,11 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
           ringSlope += d / max(r, 1e-3) * arms * 0.12 * uDrain.w * smoothstep(0.5, 0.1, r);
         }
         ${WATER_COLOR_GLSL}
+        // Right where it strikes no water shows between the bubbles.
+        waterFoam = max(waterFoam, smoothstep(0.3, 0.85, struck * (0.55 + 0.9 * froth)) * waterFilm);
         waterSlope += ringSlope;`))
   }
-  material.customProgramCacheKey = () => 'garden-water-v17'
+  material.customProgramCacheKey = () => 'garden-water-v18'
   return material
 }
 

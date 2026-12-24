@@ -176,10 +176,14 @@ export function pathLength(path: readonly Vec3[]): number {
   return length
 }
 
-/** Horizontal direction of a path's last segment. */
+/** Horizontal direction of a path's last leg that leads anywhere: a pipe may end pointing straight down. */
 function endDirection(path: readonly Vec3[]): Vec2 {
-  const a = path[path.length - 2], b = path[path.length - 1]
-  return normalize([b[0] - a[0], b[1] - a[1]])
+  const b = path[path.length - 1]
+  for (let i = path.length - 2; i > 0; i--) {
+    const a = path[i]
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6) return normalize([b[0] - a[0], b[1] - a[1]])
+  }
+  return normalize([b[0] - path[0][0], b[1] - path[0][1]])
 }
 const add = (a: Vec2, b: Vec2, s = 1): Vec2 => [a[0] + b[0] * s, a[1] + b[1] * s]
 

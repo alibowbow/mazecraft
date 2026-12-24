@@ -34,6 +34,19 @@ describe('water in a tilted vessel', () => {
     expect(tray.top(0.35)).toBeCloseTo(tray.level, 6)
   })
 
+  it('stops what crosses its thin walls, however steep they stand, and what drops on to its water', () => {
+    const tray = new Tray([[-0.5, 1], [-0.5, 0], [0.5, 0], [0.5, 1]], 1)
+    tray.turn(0); tray.volume = 0.3; tray.settle()
+    expect(tray.meets(-0.7, 0.8, -0.3, 0.6)).toBeCloseTo(0.5, 6)
+    expect(tray.meets(0, 0.5, 0, 0.1)).toBeCloseTo(0.5, 6)
+    // Over the wall it goes on to the water behind it; past the lips it meets nothing.
+    expect(tray.meets(-0.7, 1.2, -0.3, 1.1)).toBe(-1)
+    expect(tray.meets(0.6, 0.8, 0.7, 0.1)).toBe(-1)
+    tray.volume = 0; tray.settle()
+    expect(tray.meets(0, 0.5, 0, 0.1)).toBe(-1)
+    expect(tray.meets(0, 0.5, 0, -0.5)).toBeCloseTo(0.5, 6)
+  })
+
   it('never holds more than reaches its lower lip for long', () => {
     const tray = new Tray([[-0.2, 0.3], [-0.2, 0], [0.2, 0], [0.2, 0.2]], 0.5)
     tray.turn(0)

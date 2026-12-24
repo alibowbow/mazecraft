@@ -134,6 +134,23 @@ export class Tray {
     return floor === Infinity ? -Infinity : this.volume > 0 ? Math.max(floor, this.level) : floor
   }
 
+  /** How far along the way from (x0, z0) to (x1, z1) something first meets the vessel's wall or its water (0–1), or −1. */
+  meets(x0: number, z0: number, x1: number, z1: number): number {
+    const { xs, zs, level } = this, dx = x1 - x0, dz = z1 - z0
+    let first = Infinity
+    for (let i = 1; i < xs.length; i++) {
+      const ax = xs[i - 1] - x0, az = zs[i - 1] - z0, bx = xs[i] - xs[i - 1], bz = zs[i] - zs[i - 1], turn = dx * bz - dz * bx
+      if (Math.abs(turn) < 1e-12) continue
+      const way = (ax * bz - az * bx) / turn, along = (ax * dz - az * dx) / turn
+      if (way >= 0 && way <= 1 && along >= 0 && along <= 1) first = Math.min(first, way)
+    }
+    if (this.volume > 0 && dz < 0 && z0 >= level && z1 <= level) {
+      const way = (level - z0) / dz, x = x0 + dx * way, [from, to] = this.span()
+      if (x >= from && x <= to) first = Math.min(first, way)
+    }
+    return first === Infinity ? -1 : first
+  }
+
   /** Volume held when the water stands at the lower lip, as the vessel hangs now. */
   brimful(): number {
     wetted(this.xs, this.zs, Math.min(this.lips[1], this.lips[3]), this.wet)
