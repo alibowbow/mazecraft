@@ -148,6 +148,11 @@ describe('lifts', () => {
     const { find, show, devices, lift } = build('atelier'), [pots] = find<THREE.InstancedMesh>('garden-noria-pots'), water = find<THREE.Mesh>('garden-noria-bucket-water')
     const wood = pots.geometry.getAttribute('position'), place = new THREE.Matrix4(), point = new THREE.Vector3()
     const trough = lift.path[0][2] - lift.hub + CHANNEL_WALL + 0.01, half = lift.width * 0.45
+    // Pots, cranks and rollers swing between the wheel and the A-frame beside it.
+    show(-7, 0.8)
+    const outward = (mesh: THREE.Mesh) => { mesh.geometry.computeBoundingBox(); const { min, max } = mesh.geometry.boundingBox!; return Math.sign(water[0].position.y) > 0 ? max.y : -min.y }
+    const row = Math.abs(water[0].position.y), fittings = find<THREE.InstancedMesh>('garden-noria-pins')[0], legs = outward(find<THREE.Mesh>('garden-noria-frame')[0]) - 0.12
+    expect(row + Math.max(outward(pots), outward(fittings))).toBeLessThan(legs - 0.01)
     for (let turn = 0; turn < 1; turn += 0.125) {
       const angle = -7 - turn * Math.PI * 2 / NORIA_POTS
       show(angle, 0.8)

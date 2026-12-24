@@ -153,7 +153,7 @@ const NORIA_BUCKETS = NORIA_POTS
  * inside the wheel's radius, and where the pot starts and how long it is
  * along the axle.
  */
-const POT = { rim: 0.16, foot: 0.115, up: 0.11, down: 0.12, wall: 0.02, crank: 0.1, inset: 0.12, from: 0.04, reach: 0.345 }
+const POT = { rim: 0.16, foot: 0.115, up: 0.11, down: 0.12, wall: 0.02, crank: 0.1, inset: 0.12, from: 0.03, reach: 0.3 }
 const POT_INSIDE: readonly (readonly [number, number])[] = [[POT.wall - POT.rim, POT.up], [POT.wall - POT.foot, POT.wall - POT.down], [POT.foot - POT.wall, POT.wall - POT.down], [POT.rim - POT.wall, POT.up]]
 /** The trip rail turns a pot this far over (rad), between these two points of its round past the top of the wheel (rad). */
 const POT_TIP = 1.83, TIP_FROM = -0.24, TIP_TO = 0.06
@@ -190,7 +190,7 @@ interface Noria extends Part {
 
 /** Radius of the roller on a pot's crank (m). */
 const ROLLER = 0.016
-/** Axle offset of the A-frames from each face of the wheel, clear of the pots. */
+/** Axle offset of the A-frames from each face of the wheel, clear of the pots and their rollers. */
 const NORIA_FRAME = 0.45
 /** Which face of a noria the trough, and so the row of pots, is on. */
 const noriaSide = ({ path: [start], center, direction }: Lift) => Math.sign((start[1] - center[1]) * direction[0] - (start[0] - center[0]) * direction[1]) || 1
