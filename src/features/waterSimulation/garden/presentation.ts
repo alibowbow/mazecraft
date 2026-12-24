@@ -230,7 +230,7 @@ export class GardenPresentation3D {
 
     this.devices = new GardenDevices(layout, this.trimMaterial, brass)
     this.content.add(this.devices.group)
-    this.chain = new ChainDevices(layout, this.trimMaterial, brass)
+    this.chain = new ChainDevices(layout, this.trimMaterial, brass, this.uniforms)
     this.content.add(this.chain.group)
     this.channels = new GardenChannels(layout, this.uniforms)
     this.content.add(this.channels.mesh)
@@ -383,7 +383,7 @@ export class GardenPresentation3D {
       water.attenuationDistance = 0.3 + (1 - opacity) * 1.1
     }
     this.falls.setTint(water.attenuationColor, water.attenuationDistance)
-    this.chain.setTint(water.attenuationColor)
+    this.chain.setTint(water.attenuationColor, water.attenuationDistance)
     this.channels.setTint(water.attenuationColor, water.attenuationDistance)
   }
 

@@ -40,6 +40,8 @@ export function createGardenUniforms(field: GardenField, shore: ShoreField) {
     uSurfaceBounds: { value: new THREE.Vector3(0, 0, 1) },
     /** Owning vessel + 1 per simulation texel (0: none). */
     uOwner: { value: new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType) },
+    /** The opaque scene as three renders it for the pools to refract; the falls, drawn after them, look through it too. */
+    uBackdrop: { value: null as THREE.Texture | null },
   }
 }
 
@@ -209,7 +211,7 @@ export const GARDEN_COMMON_GLSL = /* glsl */ `
   }
 `
 
-function inject(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }, uniforms: GardenUniforms) {
+export function inject(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }, uniforms: GardenUniforms) {
   Object.assign(shader.uniforms, uniforms)
   shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vGardenWorld;`)
     .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\nvGardenWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`)
@@ -221,7 +223,7 @@ function inject(shader: { vertexShader: string; fragmentShader: string; uniforms
  * crowns, tile edges far away, distant ripples) widen the highlight instead
  * of letting it break into a stair-stepped line of sparkles.
  */
-const SPECULAR_AA_GLSL = /* glsl */ `#include <lights_physical_fragment>
+export const SPECULAR_AA_GLSL = /* glsl */ `#include <lights_physical_fragment>
   {
     vec3 gardenDx = dFdx(normal), gardenDy = dFdy(normal);
     float gardenKernel = min(0.5 * (dot(gardenDx, gardenDx) + dot(gardenDy, gardenDy)), 0.14);
@@ -573,6 +575,7 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
   const material = waterMaterial()
   material.onBeforeCompile = shader => {
     inject(shader, uniforms)
+    shader.uniforms.transmissionSamplerMap = uniforms.uBackdrop
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         ${SMOOTH_SURFACE_GLSL}
@@ -682,7 +685,10 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
           float distance = length(d), r = distance / max(uImpacts[i].z, 0.03), strength = uImpacts[i].w;
           // White only where it lands, then a fringe that thins out quickly.
           float landing = exp(-r * r * 1.4) * strength;
-          waterFoamBase = max(waterFoamBase, landing * 1.05 + exp(-r * 1.1) * strength * 0.34);
+          // Strands land unevenly, now here and now there.
+          float gust = texture2D(uFoam, vGardenWorld.xy * 1.9 + uGardenTime * vec2(0.23, 0.31)).a * texture2D(uFoam, vGardenWorld.yx * 1.3 - uGardenTime * vec2(0.29, 0.17)).a;
+          gust = smoothstep(0.1, 0.45, gust);
+          waterFoamBase = max(waterFoamBase, landing * (0.3 + 0.7 * gust) + exp(-r * 0.9) * strength * (0.16 + 0.3 * gust));
           waterChurn = max(waterChurn, landing);
           ringSlope += d / max(distance, 1e-3) * cos(distance * 58.0 - uGardenTime * 15.0) * exp(-distance * 4.2) * strength * 0.11;
         }
@@ -697,141 +703,8 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
         ${WATER_COLOR_GLSL}
         waterSlope += ringSlope;`))
   }
-  material.customProgramCacheKey = () => 'garden-water-v13'
+  material.customProgramCacheKey = () => 'garden-water-v14'
   return material
-}
-
-export interface CurtainUniforms {
-  uStart: THREE.IUniform<THREE.Vector3>
-  uDirection: THREE.IUniform<THREE.Vector2>
-  uReach: THREE.IUniform<number>
-  uDrop: THREE.IUniform<number>
-  uWidth: THREE.IUniform<number>
-  uFlare: THREE.IUniform<number>
-  /** Sheet thickness at the lip (m) and speed leaving it (m/s). */
-  uThickness: THREE.IUniform<number>
-  uSpeed: THREE.IUniform<number>
-  uStrength: THREE.IUniform<number>
-  uAeration: THREE.IUniform<number>
-  /** The pools' absorption: colour left after a distance (m). */
-  uCurtainTint: THREE.IUniform<THREE.Color>
-  uCurtainDepth: THREE.IUniform<number>
-  /** Sets each fall's strands apart from its neighbours'. */
-  uSeed: THREE.IUniform<number>
-}
-
-/**
- * A free fall. The vertex shader bends a flat strip along the ballistic path
- * P(v) = start + dir·reach·v − z·drop·v². In the fragment shader every strand
- * is found by when it left the lip, so the pattern speeds up and stretches as
- * real water does: a glassy sheet at the top that thins, tears into ropes and
- * frays into beads the farther it drops.
- */
-export function createCurtainMaterial(uniforms: GardenUniforms): { material: THREE.MeshPhysicalMaterial; uniforms: CurtainUniforms } {
-  const own: CurtainUniforms = {
-    uStart: { value: new THREE.Vector3() }, uDirection: { value: new THREE.Vector2(0, -1) },
-    uReach: { value: 0.3 }, uDrop: { value: 0.5 }, uWidth: { value: 0.5 }, uFlare: { value: 0.15 }, uThickness: { value: 0.02 }, uSpeed: { value: 1 },
-    uStrength: { value: 0 }, uAeration: { value: 0.6 }, uCurtainTint: { value: new THREE.Color(0x57d3dc) }, uCurtainDepth: { value: 0.8 }, uSeed: { value: 0 },
-  }
-  const material = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, roughness: 0.06, metalness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    envMapIntensity: 1.1, ior: 1.333, specularIntensity: 1,
-  })
-  material.onBeforeCompile = shader => {
-    inject(shader, uniforms)
-    Object.assign(shader.uniforms, own)
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        uniform vec3 uStart;
-        uniform vec2 uDirection;
-        uniform float uReach;
-        uniform float uDrop;
-        uniform float uWidth;
-        uniform float uFlare;
-        uniform float uThickness;
-        uniform float uSpeed;
-        uniform float uGardenTime;
-        varying vec2 vCurtainUv;
-        varying float vThickness;`)
-      .replace('#include <beginnormal_vertex>', `
-        // A rounded sheet: the cross-section bulges like a real pouring
-        // lip (thicker in the middle), which catches light across its width.
-        float cv = uv.y;
-        float theta = (uv.x - 0.5) * 3.14159;
-        vec3 curtainDir = vec3(uDirection, 0.0);
-        vec3 curtainAcross = vec3(-uDirection.y, uDirection.x, 0.0);
-        vec3 curtainTangent = normalize(curtainDir * uReach - vec3(0.0, 0.0, 2.0 * uDrop * cv));
-        vec3 sheetNormal = normalize(cross(curtainAcross, curtainTangent));
-        // Flat where it is still the channel's surface, rounding off as it falls.
-        float rounded = smoothstep(0.0, 0.3, cv);
-        vec3 objectNormal = normalize(sheetNormal * cos(theta * 0.7) + curtainAcross * sin(theta * 0.7) * 0.6 * rounded);
-        #ifdef USE_TANGENT
-          vec3 objectTangent = curtainAcross;
-        #endif`)
-      .replace('#include <begin_vertex>', `
-        // Continuity (q = h·v): the sheet leaves the lip as deep as the water
-        // over it and thins as gravity accelerates it.
-        float fallSpeed = sqrt(uSpeed * uSpeed + 2.0 * 9.81 * uDrop * cv * cv);
-        float thickness = uThickness * uSpeed / fallSpeed;
-        float sway = sin(cv * 7.0 - uGardenTime * 4.0 + uv.x * 3.0) * 0.006 * cv;
-        vec3 transformed = uStart + curtainDir * (uReach * cv) - vec3(0.0, 0.0, uDrop * cv * cv)
-          + curtainAcross * ((uv.x - 0.5) * uWidth * (1.0 + uFlare * cv) + sway)
-          + sheetNormal * (thickness * (cos(theta) - 1.0) * 0.6 * rounded + sway);
-        vThickness = thickness;
-        vCurtainUv = uv;`)
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform sampler2D uFoam;
-        uniform float uStrength;
-        uniform float uAeration;
-        uniform float uWidth;
-        uniform float uDrop;
-        uniform float uSeed;
-        uniform vec3 uCurtainTint;
-        uniform float uCurtainDepth;
-        varying float vThickness;
-        varying vec2 vCurtainUv;`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        float fallen = uDrop * vCurtainUv.y * vCurtainUv.y;
-        // When this water left the lip: strands are constant along it.
-        float birth = uGardenTime - sqrt(2.0 * uDrop / 9.81) * vCurtainUv.y;
-        float x = (vCurtainUv.x - 0.5) * uWidth + uSeed;
-        float ropes = texture2D(uFoam, vec2(x * 1.7, birth * 0.42 + uSeed)).g;
-        // Threads finer than a pixel melt into the sheet.
-        float resolved = 1.0 - smoothstep(0.2, 0.8, fwidth(x) * 320.0);
-        float threads = mix(ropes, texture2D(uFoam, vec2(x * 5.2 + 0.31, birth * 1.15)).g, 0.3 + 0.7 * resolved);
-        float beads = texture2D(uFoam, vec2(x * 9.0, birth * 5.5 + uSeed)).b;
-        float strand = ropes * 0.58 + threads * 0.42;
-        // How far it has come apart: whole at the lip, ropes after a hand's
-        // breadth or two, beads after about a metre.
-        float torn = smoothstep(0.06, 0.95, fallen) * (0.55 + 0.45 * uAeration);
-        float side = min(vCurtainUv.x, 1.0 - vCurtainUv.x);
-        float ragged = torn + (1.0 - smoothstep(0.0, 0.2, side)) * smoothstep(0.01, 0.25, fallen) * 0.55;
-        float cover = smoothstep(ragged * 0.62 - 0.12, ragged * 0.62 + 0.14, strand);
-        cover *= mix(1.0, smoothstep(0.2, 0.62, beads + strand * 0.35), smoothstep(0.45, 1.3, fallen) * 0.8);
-        float white = smoothstep(0.5, 0.95, strand * 0.7 + torn * 0.62 + beads * 0.16 * torn);
-        float edge = smoothstep(0.0, 0.035, side);
-        // Coloured like the pools where it is as thick as they are, at the lip.
-        vec3 body = exp(log(max(uCurtainTint, vec3(0.004))) * vThickness * 2.6 / uCurtainDepth);
-        diffuseColor.rgb = mix(body, vec3(1.0), 0.15 + 0.85 * white);
-        // Glass is seen by its glints: a clear film, white where it holds air.
-        diffuseColor.a = uStrength * edge * cover * mix(0.1 + 0.85 * (1.0 - exp(-vThickness * 24.0)), 0.84, white);
-        float film = uStrength * edge * cover;`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(0.07, 0.5, white);`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        // Ropes are round: the sheet's surface turns across each of them.
-        vec2 across = vec2(dFdx(vCurtainUv.x), dFdy(vCurtainUv.x));
-        vec2 ropeTurn = vec2(dFdx(strand), dFdy(strand));
-        normal = normalize(normal + vec3(clamp(ropeTurn * 2.2, -0.45, 0.45) * resolved, 0.0));`)
-      .replace('#include <lights_physical_fragment>', SPECULAR_AA_GLSL)
-      .replace('#include <opaque_fragment>', `
-        // Reflections off the film stand on their own, however clear it is.
-        diffuseColor.a = clamp(diffuseColor.a + film * dot(totalSpecular, vec3(0.3333)) * 0.9, 0.0, 1.0);
-        #include <opaque_fragment>`)
-  }
-  material.customProgramCacheKey = () => 'garden-curtain-v9'
-  return { material, uniforms: own }
 }
 
 /**

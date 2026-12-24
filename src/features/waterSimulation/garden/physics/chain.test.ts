@@ -21,6 +21,19 @@ describe('water in a tilted vessel', () => {
     expect(tray.span()[1] - tray.span()[0]).toBeCloseTo(0.4, 5)
   })
 
+  it('is met at its surface, its bare floor, or not at all past its lips', () => {
+    const tray = new Tray([[-0.5, 1], [-0.5, 0], [0.5, 0], [0.5, 1]], 1)
+    tray.turn(0); tray.volume = 0; tray.settle()
+    expect(tray.top(0.2)).toBeCloseTo(0, 6)
+    tray.volume = 0.3; tray.settle()
+    expect(tray.top(0.2)).toBeCloseTo(0.3, 6)
+    expect(tray.top(0.6)).toBe(-Infinity)
+    // On edge, the wedge of water leaves the upper end of the floor dry.
+    tray.turn(Math.PI / 4); tray.volume = 0.04; tray.settle()
+    expect(tray.top(-0.3)).toBeCloseTo(0.3, 6)
+    expect(tray.top(0.35)).toBeCloseTo(tray.level, 6)
+  })
+
   it('never holds more than reaches its lower lip for long', () => {
     const tray = new Tray([[-0.2, 0.3], [-0.2, 0], [0.2, 0], [0.2, 0.2]], 0.5)
     tray.turn(0)

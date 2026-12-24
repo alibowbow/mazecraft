@@ -7,7 +7,8 @@ import { noriaPour } from './devices'
 import { GATE_STATE, PROFILE_SAMPLES, SCOOP_STATE, transportEdges } from './simulation'
 import { GATE_BUCKET_DEPTH, GATE_BUCKET_REACH } from './mechanics'
 import { Tray, pailShape, seesawShape } from './physics/chain'
-import { createCurtainMaterial, createDropletMaterial, MAX_IMPACTS, type CurtainUniforms, type GardenUniforms } from './materials'
+import { createFallGeometry, createFallMaterial, type FallUniforms } from './fallingWater'
+import { createDropletMaterial, MAX_IMPACTS, type GardenUniforms } from './materials'
 import { waterLips, type WaterLip } from './surfaceMesh'
 
 const G = 9.81
@@ -21,10 +22,38 @@ const openSpeed = (q: number, width: number) => THREE.MathUtils.clamp(q / (width
 const running = (q: number) => THREE.MathUtils.smoothstep(q, 0, 0.012)
 const SPRAY_PER_IMPACT = 72
 
-interface Curtain {
-  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshPhysicalMaterial>
-  uniforms: CurtainUniforms
+export interface Stream {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>
+  uniforms: FallUniforms
+  runs: boolean
+  /** When it last began and stopped to pour (s). */
+  began: number
+  stopped: number
 }
+
+/** Water leaving an opening; the defaults are those of an open, level lip. */
+interface Pour {
+  /** Where its surface stands over the lip, which way and how fast it leaves (m/s). */
+  x: number
+  y: number
+  z: number
+  way: readonly [number, number]
+  out: number
+  down?: number
+  /** What it falls on. */
+  level: number
+  width: number
+  thickness: number
+  /** Share by which it spreads (or draws in, below 0) on its way down. */
+  gather?: number
+  aeration?: number
+  strength: number
+  /** How far it runs up to the lip, and how far it sinks on the way (m). */
+  lip?: readonly [number, number]
+}
+
+/** Where a stream comes down, and how much of it is there already (0–1). */
+interface Landing { x: number; y: number; z: number; drop: number; strength: number }
 
 export interface FallTarget {
   x: number
@@ -47,8 +76,11 @@ export interface FallTarget {
  */
 export class GardenFalls {
   readonly group = new THREE.Group()
-  private readonly curtains: Curtain[] = []
-  private readonly geometry = new THREE.PlaneGeometry(1, 1, 14, 36)
+  readonly streams: Stream[] = []
+  private readonly geometry = createFallGeometry()
+  private time = 0
+  /** The clock has jumped: what runs now has long been running. */
+  private jumped = false
   private readonly droplets: THREE.InstancedMesh
   private readonly dropletGeometry = new THREE.PlaneGeometry(2, 2)
   private readonly dropletMaterial: THREE.MeshBasicMaterial
@@ -67,14 +99,14 @@ export class GardenFalls {
     // A gate spills into its bucket, which leaks; a scoop may pour over either lip.
     const count = 2 + layout.tippers.length + layout.gates.length * 2 + layout.scoops.length * 2 + layout.edges.reduce((sum, edge) => sum + perEdge[edge.kind], 0)
     for (let i = 0; i < count; i++) {
-      const { material, uniforms: own } = createCurtainMaterial(uniforms)
+      const { material, uniforms: own } = createFallMaterial(uniforms)
       own.uSeed.value = i * 0.381966 % 1
       const mesh = new THREE.Mesh(this.geometry, material)
       mesh.frustumCulled = false
       mesh.renderOrder = 5
       mesh.visible = false
       this.group.add(mesh)
-      this.curtains.push({ mesh, uniforms: own })
+      this.streams.push({ mesh, uniforms: own, runs: false, began: 0, stopped: -Infinity })
     }
     const total = MAX_IMPACTS * SPRAY_PER_IMPACT
     const slots = new Float32Array(total), seeds = new Float32Array(total * 4)
@@ -94,47 +126,61 @@ export class GardenFalls {
     this.group.add(this.droplets)
   }
 
-  private sheet(index: number, start: THREE.Vector3, direction: readonly [number, number], reach: number, drop: number,
-    width: number, flare: number, strength: number, aeration: number, speed: number, thickness = 0.02): void {
-    const curtain = this.curtains[index]
-    const visible = strength > 0.002 && reach + drop > 0.01
-    curtain.mesh.visible = visible
-    if (!visible) return
-    const u = curtain.uniforms
-    u.uStart.value.copy(start)
-    u.uDirection.value.set(direction[0], direction[1])
-    u.uReach.value = reach; u.uDrop.value = Math.max(0.001, drop)
-    u.uWidth.value = width; u.uFlare.value = flare
-    u.uStrength.value = strength; u.uAeration.value = aeration
-    // Lip thickness and speed: the sheet thins as it accelerates (q = h·v).
-    u.uThickness.value = THREE.MathUtils.clamp(thickness, 0.004, OPEN_DEPTH); u.uSpeed.value = Math.max(0.2, speed)
-  }
-
-  /** A free fall from a lip whose water stands at `z` with horizontal speed `v`, onto `level`. */
-  private fall(index: number, x: number, y: number, z: number, direction: readonly [number, number], level: number,
-    q: number, width: number, aeration: number, flare = 0.05): void {
-    const drop = Math.max(0, z - level)
-    const velocity = openSpeed(q, width), reach = velocity * Math.sqrt(2 * drop / G)
-    const strength = running(q)
-    this.sheet(index, new THREE.Vector3(x, y, z), direction, reach, drop, width * 0.99, flare, strength, aeration, velocity, openDepth(q, width))
-    if (strength > 0.002 && drop > 0.03) {
-      const half = width * (1 + flare) * 0.46
-      this.land(x + direction[0] * reach, y + direction[1] * reach, level, [-direction[1] * half, direction[0] * half], 0.07 + 0.08 * Math.min(1, drop), strength * (0.4 + drop))
+  private pour(index: number, { x, y, z, way, out, down = 0, level, width, thickness, gather = 0.05, aeration = 0.5, strength, lip }: Pour): Landing {
+    const stream = this.streams[index], u = stream.uniforms, now = this.time, runs = strength > 0.004
+    const drop = Math.max(0, z - level), seconds = (Math.sqrt(down * down + 2 * G * drop) - down) / G
+    if (runs !== stream.runs) {
+      stream.runs = runs
+      if (!runs) stream.stopped = now
+      else if (now - stream.stopped > 0.15) stream.began = this.jumped ? now - 1e3 : now
     }
+    if (runs) {
+      u.uStart.value.set(x, y, z); u.uDirection.value.set(way[0], way[1])
+      u.uLaunch.value.set(Math.max(0.02, out), down, seconds)
+      u.uLip.value.set(lip?.[0] ?? 0, lip?.[1] ?? 0)
+      u.uFallWidth.value = width; u.uGather.value = gather
+      u.uStrength.value = strength; u.uAeration.value = aeration
+      u.uThickness.value = THREE.MathUtils.clamp(thickness, 0.004, OPEN_DEPTH)
+    }
+    // What has left the lip falls on after the pour has ended.
+    const poured = now - stream.began, ended = runs ? -1 : now - stream.stopped, time = u.uLaunch.value.z
+    stream.mesh.visible = drop > 0.01 && ended < time + 0.25
+    if (stream.mesh.visible) u.uPoured.value.set(poured, ended)
+    const arrived = THREE.MathUtils.smoothstep(poured, seconds, seconds + 0.12) * (1 - THREE.MathUtils.smoothstep(ended, time, time + 0.2))
+    const reach = out * seconds
+    return { x: x + way[0] * reach, y: y + way[1] * reach, z: level, drop, strength: u.uStrength.value * arrived }
   }
 
-  /** What water falling past (x, y) from `z` meets first: a tipping vessel's water, or the pool. */
-  private below(x: number, y: number, z: number, except: number, state: GardenState, level: number): number {
-    let highest = level
-    this.layout.scoops.forEach((scoop, i) => {
-      if (i === except || scoop.z >= z) return
-      const px = x - scoop.at[0], py = y - scoop.at[1], along = px * scoop.direction[0] + py * scoop.direction[1], across = py * scoop.direction[0] - px * scoop.direction[1]
-      const [back, fore, foot] = scoop.kind === 'pail' ? [-0.24, 0.4, 0] : [-0.68, 0.68, 0.32]
-      if (Math.abs(across) > scoop.width / 2 || along < back * scoop.size || along > fore * scoop.size) return
-      if (scoop.kind === 'pail' && state.scoops[i * SCOOP_STATE] > 0.8) return
-      highest = Math.max(highest, scoop.z + foot * scoop.size)
-    })
-    return highest
+  /** A free fall from the open end of a channel whose water stands at `z`. */
+  private fall(index: number, x: number, y: number, z: number, way: readonly [number, number], level: number,
+    q: number, width: number, aeration: number, gather = 0.05): void {
+    const thickness = openDepth(q, width)
+    const { drop, ...at } = this.pour(index, { x, y, z, way, out: openSpeed(q, width), level, width: width * 0.99, thickness, lip: [0.05, 0], gather, aeration, strength: running(q) })
+    if (drop < 0.03) return
+    const half = width * (1 + gather) * 0.44
+    this.land(at.x, at.y, level, [-way[1] * half, way[0] * half], 0.07 + 0.08 * Math.min(1, drop), at.strength * (0.4 + drop))
+  }
+
+  /**
+   * What water leaving (x, y, z) meets first on its way down to `level`: a
+   * tipping vessel, its water, or the pool; and how much room there is for it.
+   */
+  private below(x: number, y: number, z: number, way: readonly [number, number], out: number, except: number, level: number): { level: number; room: number } {
+    const seconds = Math.sqrt(2 * Math.max(0, z - level) / G)
+    for (let n = 1; n <= 24; n++) {
+      const t = seconds * n / 24, at = z - G / 2 * t * t
+      for (let i = 0; i < this.trays.length; i++) {
+        if (i === except) continue
+        const scoop = this.layout.scoops[i], [dx, dy] = scoop.direction
+        const px = x + way[0] * out * t - scoop.at[0], py = y + way[1] * out * t - scoop.at[1]
+        if (Math.abs(py * dx - px * dy) > scoop.width / 2) continue
+        for (const tray of this.trays[i]) {
+          const top = scoop.z + tray.top(px * dx + py * dy)
+          if (at <= top) return { level: Math.min(top, z), room: scoop.width }
+        }
+      }
+    }
+    return { level, room: Infinity }
   }
 
   private land(x: number, y: number, z: number, [halfX, halfY]: readonly [number, number], radius: number, strength: number): void {
@@ -143,7 +189,7 @@ export class GardenFalls {
 
   /** The falls carry the pools' water: the same colour through the same thickness. */
   setTint(color: THREE.Color, distance: number): void {
-    for (const { uniforms } of this.curtains) { uniforms.uCurtainTint.value.copy(color); uniforms.uCurtainDepth.value = distance }
+    for (const { uniforms } of this.streams) { uniforms.uFallTint.value.copy(color); uniforms.uFallDepth.value = distance }
   }
 
   /** Spray is lit by the open sky: the mood's white. */
@@ -152,6 +198,12 @@ export class GardenFalls {
   update(state: GardenState, inflow: boolean): void {
     this.targets.length = 0
     const { layout } = this
+    if (state.time < this.time) {
+      for (const stream of this.streams) { stream.runs = false; stream.stopped = -Infinity }
+      this.time = 0
+    }
+    this.jumped = state.time > this.time + 1
+    this.time = state.time
     const level = (pool: number) => state.levels[pool]
     const { source } = layout
     const q0 = inflow ? state.sourceRate : 0
@@ -164,8 +216,9 @@ export class GardenFalls {
     let index = 0
     // The source's jet drops from its brass mouth into the channel below it.
     const mouth = sourceMouth(layout), h0 = openDepth(q0, source.width)
-    this.sheet(index++, new THREE.Vector3(mouth.x, mouth.y, mouth.z - 0.01), source.direction, 0.12, mouth.z - source.lipZ - h0, Math.min(0.16, source.width * 0.4), 0.25, running(q0), 0.5, 0.8, 0.05)
-    this.land(mouth.x + source.direction[0] * 0.12, mouth.y + source.direction[1] * 0.12, source.lipZ + h0, [0, 0], 0.09, running(q0) * 0.4)
+    const bore = Math.min(0.13, source.width * 0.34)
+    const jet = this.pour(index++, { x: mouth.x, y: mouth.y, z: mouth.z + bore * 0.4, way: source.direction, out: 0.8, level: source.lipZ + h0, width: bore, thickness: bore * 0.8, gather: 0.1, aeration: 0.4, strength: running(q0) })
+    this.land(jet.x, jet.y, jet.z, [0, 0], 0.09, jet.strength * 0.4)
     this.fall(index++, source.lip[0], source.lip[1], source.lipZ + h0, source.direction, level(source.pool), q0, source.width, 0.5)
     for (const edge of layout.edges) {
       const q = state.discharge[edge.index]
@@ -174,9 +227,8 @@ export class GardenFalls {
         if (edge.chain) {
           // Down a rain chain: a thin, aerated trickle from cup to cup.
           const x = end[0] + edge.normal[0] * 0.05, y = end[1] + edge.normal[1] * 0.05
-          const strength = running(flow)
-          this.sheet(index++, new THREE.Vector3(x, y, edge.crest - 0.02), edge.normal, 0.001, Math.max(0, edge.crest - level(edge.b)), 0.07, 0, strength, 0.85, 0.5, 0.02)
-          this.land(x, y, level(edge.b), [0, 0], 0.08, strength * 0.4)
+          const trickle = this.pour(index++, { x, y, z: edge.crest - 0.02, way: edge.normal, out: 0, down: 0.5, level: level(edge.b), width: 0.07, thickness: 0.03, gather: 0, aeration: 0.85, strength: running(flow) })
+          this.land(x, y, trickle.z, [0, 0], 0.08, trickle.strength * 0.4)
           continue
         }
         // A jet over a tipper lands in its raised mouth; once the tube has
@@ -209,36 +261,34 @@ export class GardenFalls {
       const [x, y, z] = tipperPoint(tipper, -TIPPER_ARM, angle, -TIPPER_RADIUS * 0.6)
       const strength = THREE.MathUtils.smoothstep(pour, 0, 0.008)
       const back: [number, number] = [-tipper.direction[0], -tipper.direction[1]]
-      const lower = level(tipper.pool), drop = Math.max(0, z - lower)
-      const reach = 0.04 + Math.min(0.9, pour / (TIPPER_RADIUS * 2 * 0.06)) * 0.02
-      this.sheet(index++, new THREE.Vector3(x, y, z), back, reach, drop, TIPPER_RADIUS * 1.7, 0.35, strength, 0.55, 1.2, TIPPER_RADIUS * 0.4)
-      this.land(x + back[0] * reach, y + back[1] * reach, lower, [-back[1] * 0.1, back[0] * 0.1], 0.12, strength * (0.5 + drop))
+      const { drop, ...at } = this.pour(index++, { x, y, z, way: back, out: 0.35, down: 0.6, level: level(tipper.pool), width: TIPPER_RADIUS * 1.7, thickness: TIPPER_RADIUS * 0.7, gather: 0.2, strength })
+      this.land(at.x, at.y, at.z, [-back[1] * 0.1, back[0] * 0.1], 0.12, at.strength * (0.5 + drop))
     }
     for (const gate of layout.gates) {
       const [lift, load, , over] = state.gates.subarray(gate.index * GATE_STATE, gate.index * GATE_STATE + GATE_STATE)
       const strength = THREE.MathUtils.smoothstep(over, 0, 0.006), out = GATE_BUCKET_REACH - 0.06, [dx, dy] = gate.direction
       const bottom = gate.bucketTop - lift - GATE_BUCKET_DEPTH, surface = bottom + GATE_BUCKET_DEPTH * load
-      const tip = new THREE.Vector3(gate.at[0] + dx * out, gate.at[1] + dy * out, gate.crest + gate.blade + lift - 0.03)
-      this.sheet(index++, tip, gate.direction, 0.05, Math.max(0, tip.z - surface), 0.16, -0.2, strength, 0.35, 0.6, 0.02)
+      this.pour(index++, { x: gate.at[0] + dx * out, y: gate.at[1] + dy * out, z: gate.crest + gate.blade + lift - 0.03, way: gate.direction, out: 0.3, level: surface, width: 0.16, thickness: 0.025, gather: -0.2, aeration: 0.35, strength })
       const leak = THREE.MathUtils.smoothstep(load, 0.02, 0.25)
-      this.sheet(index++, new THREE.Vector3(gate.bucket[0], gate.bucket[1], bottom), gate.direction, 0.01, 0.22, 0.035, 0.1, leak * 0.8, 0.4, 0.8, 0.02)
+      this.pour(index++, { x: gate.bucket[0], y: gate.bucket[1], z: bottom, way: gate.direction, out: 0, down: 0.8, level: bottom - 0.22, width: 0.03, thickness: 0.026, gather: -0.1, aeration: 0.4, strength: leak * 0.8 })
     }
+    this.trays.forEach((trays, i) => trays.forEach((tray, k) => {
+      tray.volume = state.scoops[i * SCOOP_STATE + 1 + k]
+      tray.turn(state.scoops[i * SCOOP_STATE]); tray.settle()
+    }))
     layout.scoops.forEach((scoop, i) => {
-      const angle = state.scoops[i * SCOOP_STATE], trays = this.trays[i], [dx, dy] = scoop.direction
+      const trays = this.trays[i], [dx, dy] = scoop.direction
       for (const side of [0, 1]) {
-        const k = side ? trays.length - 1 : 0, tray = trays[k], sign = side ? 1 : -1
-        tray.volume = state.scoops[i * SCOOP_STATE + 1 + k]
-        tray.turn(angle); tray.settle()
-        // Critical flow over the lip, as the physics pours it.
-        const head = tray.head(side), depth = head * 2 / 3, edge = tray.span()[side]
-        // The sheet leaves the level surface at the vessel's mouth and just clears the lip.
-        const run = Math.max(0, (tray.lips[side * 2] - edge) * sign), speed = Math.min(1.6, Math.max(0.35, Math.sqrt(G * depth), run * Math.sqrt(G / Math.max(0.01, 2 * head))))
-        const x = scoop.at[0] + dx * edge, y = scoop.at[1] + dy * edge, z = scoop.z + tray.level
-        const landing = this.below(x + dx * sign * (run + 0.2), y + dy * sign * (run + 0.2), z, i, state, level(scoop.pool))
-        const drop = Math.max(0, z - landing), reach = speed * Math.sqrt(2 * drop / G), strength = THREE.MathUtils.smoothstep(depth, 0.001, 0.012)
-        const way: [number, number] = [dx * sign, dy * sign]
-        this.sheet(index++, new THREE.Vector3(x, y, z), way, reach, drop, scoop.width * 0.94, 0.04, strength, 0.5, speed, Math.max(0.012, depth))
-        this.land(x + way[0] * reach, y + way[1] * reach, landing, [-dy * scoop.width * 0.44, dx * scoop.width * 0.44], 0.09, strength * (0.35 + drop * 0.7))
+        const tray = trays[side ? trays.length - 1 : 0], sign = side ? 1 : -1
+        // Critical flow over the lip, as the physics pours it: the level
+        // surface runs up to the mouth and draws down on its way over.
+        const head = tray.head(side), depth = head * 2 / 3, lip = tray.lips[side * 2], run = Math.max(0, (lip - tray.span()[side]) * sign)
+        const out = THREE.MathUtils.clamp(Math.sqrt(G * depth), 0.3, 1.6), way: [number, number] = [dx * sign, dy * sign], x = scoop.at[0] + dx * lip, y = scoop.at[1] + dy * lip, z = scoop.z + tray.lips[side * 2 + 1] + depth
+        const foot = this.below(x, y, z, way, out, i, level(scoop.pool)), width = scoop.width * 0.94
+        const { drop, ...at } = this.pour(index++, {
+          x, y, z, way, out, level: foot.level, width, thickness: Math.max(0.012, depth), gather: Math.min(0.02, foot.room * 0.88 / width - 1), strength: THREE.MathUtils.smoothstep(depth, 0.001, 0.012), lip: [run, head - depth],
+        })
+        this.land(at.x, at.y, at.z, [-dy * scoop.width * 0.42, dx * scoop.width * 0.42], 0.09, at.strength * (0.35 + drop * 0.7))
       }
     })
     // Chutes, noria troughs and siphons.
@@ -252,21 +302,21 @@ export class GardenFalls {
         const lift = layout.lifts[edge.lift!], load = Math.max(0, state.liftLoads[edge.lift!])
         const pour = noriaPour(lift)
         const back: [number, number] = [-lift.direction[0], -lift.direction[1]]
-        this.sheet(index++, new THREE.Vector3(pour.x, pour.y, pour.z), back, 0.06, Math.max(0, pour.z - first[2] - 0.02),
-          0.2, 0.15, THREE.MathUtils.smoothstep(load, 0, 0.02), 0.5, 1.0, 0.04)
-        if (load > 0.005) this.land(pour.x, pour.y, first[2] + 0.02, [0, 0], 0.12, load * 20)
+        const at = this.pour(index++, { x: pour.x, y: pour.y, z: pour.z, way: back, out: 0.3, down: 0.4, level: first[2] + 0.02, width: 0.2, thickness: 0.06, gather: 0.15, strength: THREE.MathUtils.smoothstep(load, 0, 0.02) })
+        this.land(at.x, at.y, at.z, [0, 0], 0.12, at.strength * Math.min(1, load * 20))
       }
       const dx = last[0] - before[0], dy = last[1] - before[1], l = Math.hypot(dx, dy) || 1
       // Leaving the open end the stream pulls in from the walls and aerates.
-      this.fall(index++, last[0], last[1], last[2] + openDepth(arriving, width), [dx / l, dy / l], this.below(last[0] + dx / l * 0.1, last[1] + dy / l * 0.1, last[2], -1, state, level(edge.b)), arriving, width, 0.65, -0.16)
+      const way: [number, number] = [dx / l, dy / l], z = last[2] + openDepth(arriving, width)
+      const foot = this.below(last[0], last[1], z, way, openSpeed(arriving, width), -1, level(edge.b))
+      this.fall(index++, last[0], last[1], z, way, foot.level, arriving, width, 0.65, Math.min(-0.16, foot.room * 0.88 / width - 1))
     })
     for (const siphon of layout.siphons) {
       const edge = layout.edges[siphon.edge], q = Math.max(0, state.discharge[edge.index])
       const outlet = siphon.path[siphon.path.length - 1]
       // A full-bore jet straight down out of the pipe mouth.
-      this.sheet(index++, new THREE.Vector3(outlet[0], outlet[1], outlet[2]), edge.normal, 0.02, Math.max(0, outlet[2] - level(edge.b)),
-        siphon.diameter * 0.6, 0.3, THREE.MathUtils.smoothstep(q, 0, 0.02), 0.7, 1.6, siphon.diameter * 0.35)
-      if (q > 0.01) this.land(outlet[0], outlet[1], level(edge.b), [0, 0], siphon.diameter * 0.9, q * 5)
+      const jet = this.pour(index++, { x: outlet[0], y: outlet[1], z: outlet[2] + 0.01, way: edge.normal, out: 0, down: 1.6, level: level(edge.b), width: siphon.diameter * 0.8, thickness: siphon.diameter * 0.8, gather: 0.1, aeration: 0.7, strength: THREE.MathUtils.smoothstep(q, 0, 0.02) })
+      this.land(jet.x, jet.y, jet.z, [0, 0], siphon.diameter * 0.9, jet.strength * Math.min(1, q * 5))
     }
     const drain = layout.edges.find(edge => edge.kind === 'drain')
     if (drain) {
@@ -288,7 +338,7 @@ export class GardenFalls {
 
   dispose(): void {
     this.geometry.dispose()
-    for (const curtain of this.curtains) curtain.mesh.material.dispose()
+    for (const { mesh } of this.streams) mesh.material.dispose()
     this.dropletGeometry.dispose(); this.dropletMaterial.dispose(); this.droplets.dispose()
     this.group.clear()
   }

@@ -122,6 +122,18 @@ export class Tray {
     return from <= to ? [from, to] : [0, 0]
   }
 
+  /** What something dropping in at `x` meets: the water, or the vessel's floor (−Infinity past its lips). */
+  top(x: number): number {
+    const { xs, zs } = this
+    let floor = Infinity
+    for (let i = 1; i < xs.length; i++) {
+      const from = xs[i - 1], to = xs[i]
+      if ((x < from) === (x < to)) continue
+      floor = Math.min(floor, zs[i - 1] + (zs[i] - zs[i - 1]) * (x - from) / (to - from))
+    }
+    return floor === Infinity ? -Infinity : this.volume > 0 ? Math.max(floor, this.level) : floor
+  }
+
   /** Volume held when the water stands at the lower lip, as the vessel hangs now. */
   brimful(): number {
     wetted(this.xs, this.zs, Math.min(this.lips[1], this.lips[3]), this.wet)
