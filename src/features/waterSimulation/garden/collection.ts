@@ -5,7 +5,7 @@ import {
 } from './designs'
 
 /**
- * The five gardens of the collection. Each has one idea, one silhouette and
+ * The six gardens of the collection. Each has one idea, one silhouette and
  * its own machine, and is composed for the opening view:
  *
  * - atelier: a porcelain court. One corridor winds into a tree at the heart
@@ -18,6 +18,9 @@ import {
  *   lifts it onto a flume that flies back across its own bends.
  * - garden: a lotus mandala. Three tiers of rings spread from a central
  *   fountain into a moat with a petalled rim.
+ * - domino: a chain reaction. A bucket hauls up its own sluice, the flood
+ *   topples a run of dominoes, rocks a seesaw and runs down two flights of
+ *   pails; a siphon ends it, and the bucket has begun to fill again.
  */
 
 const TAU = Math.PI * 2
@@ -528,8 +531,8 @@ function domino(): GardenDesign {
     name: 'domino-court', floor: courtFloor, wallHeight: courtHeight, outline: court, sills: weirs,
     floors: flights.map(pairs => ({ seed: pairs[steps - 1].at, offset: terrace - 0.03 })),
     siphons: [{
-      at: bell, trigger: 0.15, stop: 0.05, diameter: 0.32, wheel: { radius: 0.36, width: 0.62 },
-      path: [[...bell, courtFloor + 0.05], [...bell, courtTop + 0.14], [...mouth, courtTop + 0.14], [...mouth, courtFloor - 0.06]],
+      at: bell, trigger: 0.12, stop: 0.04, diameter: 0.43, wheel: { radius: 0.31, width: 0.6 },
+      path: [[...bell, courtFloor + 0.05], [...bell, courtTop + 0.14], [...mouth, courtTop + 0.14], [...mouth, courtFloor - 0.17]],
     }],
   })
   // The domino run: out of the sluice, along the hill and back, and home to the seesaw.

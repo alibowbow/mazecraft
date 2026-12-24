@@ -1,9 +1,38 @@
 import * as THREE from 'three'
 import type { Gate, GardenLayout, Scoop } from './layout'
-import { GATE_BUCKET_DEPTH, GATE_BUCKET_DROP, GATE_BUCKET_RADIUS, GATE_BUCKET_REACH, TILE_HEIGHT, TILE_SHARE, TILE_THICKNESS } from './mechanics'
+import { GATE_BUCKET_DEPTH, GATE_BUCKET_DROP, GATE_BUCKET_RADIUS, GATE_BUCKET_REACH, pointAlong, TILE_HEIGHT, TILE_SHARE, TILE_THICKNESS } from './mechanics'
 import { PAIL, SEESAW, SEESAW_FOOT, Tray, pailShape, seesawShape } from './physics/chain'
 import { GATE_STATE, SCOOP_STATE, type GardenState } from './simulation'
 import { board, createWoodMaterial, grained, merged, strut } from './timber'
+
+/**
+ * Where a chain reaction is happening right now: the last domino to have
+ * gone over, then the wheel a siphon has just set spinning, the seesaw and
+ * its pails while they pour, and the bucket while it fills. Null when the
+ * garden has no such machines or nothing moves.
+ */
+export function chainAction(layout: GardenLayout, state: GardenState): THREE.Vector3 | null {
+  for (const run of layout.tiles) {
+    const leans = state.tiles.subarray(run.first, run.first + run.at.length), last = leans.length - 1
+    if (leans[0] < 0.6 || leans[last] > 0.6) continue
+    let front = 0
+    while (front < last && leans[front + 1] > 0.6) front++
+    const { x, y, z } = pointAlong(layout.edges[run.edge].path!, run.at[front])
+    return new THREE.Vector3(x, y, z)
+  }
+  for (const wheel of layout.wheels) {
+    const { siphon } = layout.edges[wheel.edge]
+    if (siphon !== undefined && state.siphonPrimed[siphon] > 0.5) return new THREE.Vector3(wheel.center[0], wheel.center[1], wheel.z)
+  }
+  const pouring = layout.scoops.some((scoop, i) => scoop.kind === 'pail' && state.scoops[i * SCOOP_STATE] > 0.15)
+  if (pouring) {
+    const middle = new THREE.Vector3()
+    for (const { at, z } of layout.scoops) middle.add(new THREE.Vector3(at[0], at[1], z).divideScalar(layout.scoops.length))
+    return middle
+  }
+  const waiting = layout.gates.find(gate => state.gates[gate.index * GATE_STATE] === 0 && state.gates[gate.index * GATE_STATE + 1] > 0.05)
+  return waiting ? new THREE.Vector3(waiting.bucket[0], waiting.bucket[1], waiting.bucketTop) : null
+}
 
 /**
  * The machines of the water dominoes: a sluice blade and the bucket that
@@ -91,9 +120,9 @@ export class ChainDevices {
   private readonly hinges: THREE.Matrix4[] = []
   private readonly leans: Float32Array
   private readonly teak = createWoodMaterial('#b08f69', '#6d4e36', 95, { roughness: 0.55 })
-  private readonly copper = new THREE.MeshPhysicalMaterial({ color: 0xdca684, metalness: 1, roughness: 0.3, side: THREE.DoubleSide })
+  private readonly copper = new THREE.MeshPhysicalMaterial({ color: 0xe2b190, metalness: 1, roughness: 0.3, envMapIntensity: 1.2, side: THREE.DoubleSide })
   private readonly rope = new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.95 })
-  private readonly water = new THREE.MeshPhysicalMaterial({ color: 0x7fd0d6, roughness: 0.04, ior: 1.333, transparent: true, opacity: 0.72 })
+  private readonly water = new THREE.MeshPhysicalMaterial({ color: 0x7fd0d6, roughness: 0.04, ior: 1.333, transparent: true, opacity: 0.68 })
 
   constructor(private readonly layout: GardenLayout, private readonly ceramic: THREE.Material, private readonly brass: THREE.Material) {
     this.group.name = 'garden-chain-machinery'
@@ -240,8 +269,12 @@ export class ChainDevices {
     frame.rotation.z = Math.atan2(scoop.direction[1], scoop.direction[0])
     const base = scoop.base - scoop.z
     this.mesh(merged([-1, 1].map(s => pillar(0, s * side, base, 0.02, radius))), this.ceramic, frame, `${name}-pillars`)
-    const axle = new THREE.CylinderGeometry(0.014, 0.014, side * 2 + 0.05, 12)
-    this.mesh(axle, this.brass, frame, `${name}-axle`)
+    const axles = [-1, 1].map(s => {
+      const axle = new THREE.CylinderGeometry(0.014, 0.014, side - scoop.width / 2 + 0.03, 12)
+      axle.translate(0, s * (side + scoop.width / 2 + 0.03) / 2, 0)
+      return axle
+    })
+    this.mesh(merged(axles), this.brass, frame, `${name}-axle`)
     this.group.add(frame)
     return frame
   }
@@ -324,16 +357,9 @@ export class ChainDevices {
   private buildTiles(count: number): { mesh: THREE.InstancedMesh; tile: number[]; local: THREE.Matrix4[] } {
     const { layout } = this
     const width = (layout.edges[layout.tiles[0].edge].width) * TILE_SHARE, H = TILE_HEIGHT, T = TILE_THICKNESS
-    for (const run of layout.tiles) {
-      const path = layout.edges[run.edge].path!
-      let from = 0, segment = 1
-      for (const s of run.at) {
-        const length = () => Math.hypot(path[segment][0] - path[segment - 1][0], path[segment][1] - path[segment - 1][1], path[segment][2] - path[segment - 1][2])
-        while (segment < path.length - 1 && from + length() < s) from += length(), segment++
-        const a = path[segment - 1], b = path[segment], t = Math.min(1, (s - from) / Math.max(1e-6, length()))
-        const heading = Math.atan2(b[1] - a[1], b[0] - a[0])
-        this.hinges.push(new THREE.Matrix4().makeRotationZ(heading).setPosition(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t + 0.012))
-      }
+    for (const run of layout.tiles) for (const s of run.at) {
+      const { x, y, z, heading } = pointAlong(layout.edges[run.edge].path!, s)
+      this.hinges.push(new THREE.Matrix4().makeRotationZ(heading).setPosition(x, y, z + 0.012))
     }
     const instanced = (geometry: THREE.BufferGeometry, material: THREE.Material, amount: number, name: string) => {
       const mesh = new THREE.InstancedMesh(geometry, material, amount)
@@ -437,6 +463,9 @@ export class ChainDevices {
     local.forEach((at, k) => mesh.setMatrixAt(k, matrix.multiplyMatrices(placed[tile[k]], at)))
     for (const item of [...this.tiles, mesh]) item.instanceMatrix.needsUpdate = true
   }
+
+  /** Buckets hold the same water as the pools. */
+  setTint(color: THREE.Color): void { this.water.color.copy(color).lerp(new THREE.Color(0x9adbe0), 0.35) }
 
   dispose(): void {
     for (const geometry of this.geometries) geometry.dispose()

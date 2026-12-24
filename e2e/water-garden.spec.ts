@@ -3,7 +3,7 @@ import { waterStartupTimeout, e2eTimeout } from './helpers/runtimeBudget'
 import { openWaterGarden } from './helpers/navigation'
 
 const canvasSelector = '[data-testid="water-studio-canvas"] canvas.water-simulation-canvas'
-const presets = [['포슬린 가든', 'atelier'], ['캐스케이드', 'cascade'], ['트윈 플로우', 'split'], ['리본', 'serpentine'], ['워터 가든', 'garden']] as const
+const presets = [['포슬린 가든', 'atelier'], ['캐스케이드', 'cascade'], ['트윈 플로우', 'split'], ['리본', 'serpentine'], ['워터 가든', 'garden'], ['워터 도미노', 'domino']] as const
 
 async function gardenState(page: import('@playwright/test').Page) {
   return page.evaluate(selector => {

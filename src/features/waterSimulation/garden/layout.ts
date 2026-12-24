@@ -255,7 +255,7 @@ export function compileGarden(design: GardenDesign): GardenLayout {
       const offsets = spec.floors.filter(floor => regionContains(region, floor.seed)).map(floor => floor.offset)
       const pool: Pool = {
         index: pools.length, vessel: vesselIndex, region: smooth(region), area: regionArea(region),
-        floor: spec.floor + Math.min(0, ...offsets), brim: spec.floor + spec.wallHeight,
+        floor: spec.floor + (offsets.length ? Math.min(...offsets) : 0), brim: spec.floor + spec.wallHeight,
       }
       pools.push(pool)
       return pool
@@ -407,7 +407,8 @@ export function compileGarden(design: GardenDesign): GardenLayout {
       }
     }
   }
-  for (const edge of edges) if (edge.kind === 'sill' && hops[edge.b] < hops[edge.a]) {
+  // Where one floor was built higher than the other, that settles it.
+  for (const edge of edges) if (edge.kind === 'sill' && hops[edge.b] < hops[edge.a] && pools[edge.a].floor - pools[edge.b].floor < 0.05) {
     const a = edge.a
     edge.a = edge.b; edge.b = a
     edge.normal = [-edge.normal[0], -edge.normal[1]]

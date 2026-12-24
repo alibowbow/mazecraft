@@ -18,7 +18,7 @@ import { GardenShadows } from './shadows'
 import { GardenFalls } from './falls'
 import { GardenPlants, PLANT_HEIGHT } from './plants'
 import { flowerSpots, GardenLandscape, gardenTerrain, type Terrain } from './landscape'
-import { ChainDevices } from './chainDevices'
+import { chainAction, ChainDevices } from './chainDevices'
 import { GardenDevices } from './devices'
 import { GardenChannels } from './channels'
 import { createGardenSky } from './environment'
@@ -159,6 +159,8 @@ export class GardenPresentation3D {
       ...layout.tippers.map(t => new THREE.Vector3(t.pivot[0], t.pivot[1], t.pivotZ)),
       ...layout.wheels.map(w => new THREE.Vector3(w.center[0], w.center[1], w.z)),
       ...layout.lifts.map(l => new THREE.Vector3(l.center[0], l.center[1], l.hub)),
+      ...layout.gates.map(g => new THREE.Vector3(g.at[0], g.at[1], g.crest)),
+      ...layout.scoops.filter(s => s.kind === 'seesaw').map(s => new THREE.Vector3(s.at[0], s.at[1], s.z)),
       ...layout.siphons.map(p => new THREE.Vector3(p.at[0], p.at[1], p.base + p.trigger)),
       new THREE.Vector3(layout.source.landing[0], layout.source.landing[1], layout.source.lipZ),
     ]
@@ -381,6 +383,7 @@ export class GardenPresentation3D {
       water.attenuationDistance = 0.3 + (1 - opacity) * 1.1
     }
     this.falls.setTint(water.attenuationColor, water.attenuationDistance)
+    this.chain.setTint(water.attenuationColor)
     this.channels.setTint(water.attenuationColor, water.attenuationDistance)
   }
 
@@ -463,6 +466,8 @@ export class GardenPresentation3D {
    * Returns null once the whole course runs steadily.
    */
   private waterHead(state: GardenSnapshot['garden']): THREE.Vector3 | null {
+    const action = chainAction(this.layout, state)
+    if (action) return action
     // The newest stretch the water has reached; once it runs steadily the
     // camera eases back out, even if older side bays are still wetting.
     let newest = -1, head: THREE.Vector3 | null = null

@@ -118,6 +118,7 @@
 .ws-preset:nth-child(2) { --ws-preview-water: #c0d7e5; --ws-preview-wall: #f3faff; }
 .ws-preset:nth-child(3) { --ws-preview-water: #83bfc3; --ws-preview-wall: #ebc3a5; }
 .ws-preset:nth-child(4) { --ws-preview-water: #b0d3c4; --ws-preview-wall: #ecf0d4; }
+.ws-preset:nth-child(6) { --ws-preview-water: #7fc9d3; --ws-preview-wall: #f0dcc6; }
 .ws-share { display: flex; align-items: center; flex-direction: column; gap: 4px; padding: 12px; border-radius: 8px; font-size: 9px !important; color: #597373 !important; }
 .ws-mobile-tune { display: none !important; }
 .ws-focus-exit { position: absolute; top: 20px; right: 20px; z-index: 6; display: flex; align-items: center; gap: 7px; border-radius: 25px; padding: 13px 18px; background: #fffcf2e8 !important; font-size: 11px !important; }
@@ -375,7 +376,7 @@
 @media(max-height:600px) and (min-width:541px) { .ws-canvas { inset:0 0 15px; } }
 .is-focused .ws-canvas { inset:0; }
 
-.ws-presets { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.ws-presets { grid-template-columns:repeat(6,minmax(0,1fr)); }
 @media(max-width:540px) {
   .ws-presets { display:flex; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; scroll-snap-type:x mandatory; }
   .water-studio .ws-preset { min-width:82px; flex:1 0 82px; scroll-snap-align:start; }

@@ -64,13 +64,13 @@ export interface GardenState {
   readonly gates: Float32Array
   /** Lean of every domino (rad, downstream), run after run. */
   readonly tiles: Float32Array
-  /** Per tipping vessel: swing (rad), water in its trays (m³), and what pours over its first and last lip (m³/s). */
+  /** Per tipping vessel: swing (rad) and the water in its first and second tray (m³). */
   readonly scoops: Float32Array
 }
 
 /** Numbers per gate and per tipping vessel in the state. */
 export const GATE_STATE = 4
-export const SCOOP_STATE = 5
+export const SCOOP_STATE = 3
 
 export { NO_WATER, type SurfaceGrid } from './physics/surface'
 
@@ -309,8 +309,7 @@ export class GardenSimulation {
     })
     layout.tiles.forEach((run, i) => this.tiles.set(world.tiles[i].angles, run.first))
     world.scoops.forEach(({ angle, trays }, i) => {
-      const last = trays[trays.length - 1]
-      this.scoops.set([angle, trays[0].volume, trays.length > 1 ? last.volume : 0, world.scoopPours[i * 2], world.scoopPours[i * 2 + 1]], i * SCOOP_STATE)
+      this.scoops.set([angle, trays[0].volume, trays[1]?.volume ?? 0], i * SCOOP_STATE)
     })
     stored = world.stored()
     this.fillSurface()

@@ -7,7 +7,7 @@ import { CHANNEL_BOTTOM, resample, tangents } from './geometry'
 import { regionContains, type Vec2 } from './polygon'
 import { TIPPER_ARM, TIPPER_RADIUS, tipperLowest } from './mechanics'
 
-const presets: GardenId[] = ['atelier', 'cascade', 'split', 'serpentine', 'garden']
+const presets: GardenId[] = ['atelier', 'cascade', 'split', 'serpentine', 'garden', 'domino']
 const designs: [string, () => GardenDesign][] = [
   ...presets.map(id => [id, () => gardenLayout(id).design] as [string, () => GardenDesign]),
   ...craftTemplates().map(template => [`craft-${template.id}`, () => compileCraft(template.course).design!] as [string, () => GardenDesign]),

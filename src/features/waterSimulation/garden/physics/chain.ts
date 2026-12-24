@@ -103,7 +103,10 @@ export class Tray {
     return wet
   }
 
-  /** Where the surface meets the vessel's walls: least and greatest x. */
+  /** Head of the water over a lip (0 the first, 1 the last). */
+  head(side: number): number { return this.volume > 0 ? Math.max(0, this.level - this.lips[side * 2 + 1]) : 0 }
+
+  /** Where the surface meets the vessel's walls, or the line across its mouth: least and greatest x. */
   span(): [number, number] {
     const { xs, zs, level } = this
     let from = Infinity, to = -Infinity

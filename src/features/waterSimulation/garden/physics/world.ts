@@ -143,9 +143,8 @@ export class PhysicsWorld {
   private readonly rawFlow: Float64Array
   readonly liftRates: Float64Array
   readonly tipperPours: Float64Array
-  /** Per gate: flow under and over its blade; per scoop: flow over its first and last lip (m³/s, smoothed over a few ticks). */
+  /** Per gate: flow under and over its blade (m³/s, smoothed over a few ticks). */
   readonly gateFlow: Float64Array
-  readonly scoopPours: Float64Array
   private readonly scoop = new Float64Array(64)
   time = 0
   injected = 0
@@ -163,7 +162,6 @@ export class PhysicsWorld {
     this.liftRates = new Float64Array(layout.lifts.length)
     this.tipperPours = new Float64Array(layout.tippers.length)
     this.gateFlow = new Float64Array(layout.gates.length * 2)
-    this.scoopPours = new Float64Array(layout.scoops.length * 2)
     layout.vessels.forEach(vessel => this.domains.push(this.buildDomain(vessel.index, gx0, gy0)))
     this.poolDomain = Int32Array.from(layout.pools, pool => this.domains.findIndex(domain => domain.pools.has(pool.index)))
     for (const pool of layout.pools) this.poolCells.push(this.domains[this.poolDomain[pool.index]]?.pools.get(pool.index) ?? new Int32Array(0))
@@ -729,8 +727,6 @@ export class PhysicsWorld {
   private runScoop(i: number, dt: number): void {
     const body = this.scoops[i], place = this.layout.scoops[i], [dx, dy] = place.direction
     body.step(dt)
-    const near = Math.min(1, dt / 0.05), lastTray = body.trays.length - 1
-    for (let side = 0; side < 2; side++) this.scoopPours[i * 2 + side] += (body.trays[side ? lastTray : 0].poured[side] / dt - this.scoopPours[i * 2 + side]) * near
     for (let t = 0; t < body.trays.length; t++) {
       const tray = body.trays[t]
       for (let side = 0; side < 2; side++) {
@@ -887,7 +883,7 @@ export class PhysicsWorld {
     for (const noria of this.norias) noria.reset()
     for (const pipe of this.siphons) pipe.reset()
     this.parcelCount = 0
-    this.discharge.fill(0); this.rawFlow.fill(0); this.liftRates.fill(0); this.tipperPours.fill(0); this.gateFlow.fill(0); this.scoopPours.fill(0)
+    this.discharge.fill(0); this.rawFlow.fill(0); this.liftRates.fill(0); this.tipperPours.fill(0); this.gateFlow.fill(0);
     this.time = 0; this.injected = 0; this.drained = 0; this.escaped = 0; this.sourceRate = 0; this.drainRate = 0
   }
 }

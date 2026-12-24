@@ -226,14 +226,18 @@ export class GardenFalls {
     layout.scoops.forEach((scoop, i) => {
       const angle = state.scoops[i * SCOOP_STATE], trays = this.trays[i], [dx, dy] = scoop.direction
       for (const side of [0, 1]) {
-        const tray = trays[side ? trays.length - 1 : 0], pour = state.scoops[i * SCOOP_STATE + 3 + side], sign = side ? 1 : -1
-        tray.turn(angle)
-        const x = scoop.at[0] + dx * tray.lips[side * 2], y = scoop.at[1] + dy * tray.lips[side * 2], z = scoop.z + tray.lips[side * 2 + 1]
-        const depth = criticalDepth(pour, scoop.width), speed = 0.5 + Math.sqrt(G * depth) * 0.6
-        const landing = this.below(x + dx * sign * 0.2, y + dy * sign * 0.2, z, i, state, level(scoop.pool))
-        const drop = Math.max(0, z - landing), reach = speed * Math.sqrt(2 * drop / G), strength = THREE.MathUtils.smoothstep(pour, 0.0005, 0.012)
+        const k = side ? trays.length - 1 : 0, tray = trays[k], sign = side ? 1 : -1
+        tray.volume = state.scoops[i * SCOOP_STATE + 1 + k]
+        tray.turn(angle); tray.settle()
+        // Critical flow over the lip, as the physics pours it.
+        const head = tray.head(side), depth = head * 2 / 3, edge = tray.span()[side]
+        // The sheet leaves the level surface at the vessel's mouth and just clears the lip.
+        const run = Math.max(0, (tray.lips[side * 2] - edge) * sign), speed = Math.min(1.6, Math.max(0.35, Math.sqrt(G * depth), run * Math.sqrt(G / Math.max(0.01, 2 * head))))
+        const x = scoop.at[0] + dx * edge, y = scoop.at[1] + dy * edge, z = scoop.z + tray.level
+        const landing = this.below(x + dx * sign * (run + 0.2), y + dy * sign * (run + 0.2), z, i, state, level(scoop.pool))
+        const drop = Math.max(0, z - landing), reach = speed * Math.sqrt(2 * drop / G), strength = THREE.MathUtils.smoothstep(depth, 0.001, 0.012)
         const way: [number, number] = [dx * sign, dy * sign]
-        this.sheet(index++, new THREE.Vector3(x, y, z + depth * 0.6), way, reach, drop, scoop.width * 0.94, 0.04, strength, 0.5, speed, Math.max(0.012, depth))
+        this.sheet(index++, new THREE.Vector3(x, y, z), way, reach, drop, scoop.width * 0.94, 0.04, strength, 0.5, speed, Math.max(0.012, depth))
         this.land(x + way[0] * reach, y + way[1] * reach, landing, [-dy * scoop.width * 0.44, dx * scoop.width * 0.44], 0.09, strength * (0.35 + drop * 0.7))
       }
     })

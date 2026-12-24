@@ -10,7 +10,7 @@ import {
   type MazeProject,
 } from '../../core/maze'
 
-export type WaterStudioPresetId = 'atelier' | 'cascade' | 'split' | 'serpentine' | 'garden'
+export type WaterStudioPresetId = 'atelier' | 'cascade' | 'split' | 'serpentine' | 'garden' | 'domino'
 
 export interface WaterStudioSize {
   rows: number
@@ -29,6 +29,7 @@ export const WATER_STUDIO_PRESETS: readonly WaterStudioPreset[] = [
   { id: 'split', name: '트윈 플로우', caption: '쌍둥이 나선으로 갈라져 거울 연못에서 다시 만나는 대칭 정원', rows: 8, cols: 8 },
   { id: 'serpentine', name: '리본', caption: '잔디 위를 굽이치다 스크류를 타고 올라 물길 위를 나는 개울', rows: 8, cols: 6 },
   { id: 'garden', name: '워터 가든', caption: '세 층의 고리로 번져 꽃잎 해자에 고이는 연꽃 만다라', rows: 8, cols: 8 },
+  { id: 'domino', name: '워터 도미노', caption: '물통이 수문을 열면 도미노와 시소, 물통 계단이 잇따라 움직이는 연쇄 장치', rows: 10, cols: 8 },
 ]
 
 function validateSize({ rows, cols }: WaterStudioSize): void {
@@ -167,6 +168,24 @@ export function createWaterStudioProject(
     const lastNearLeft = ((shelves - 1) % 2 === 0) !== mirror
     const endCol = lastNearLeft ? cols - 1 - Math.floor(gateWidth / 2) : Math.floor(gateWidth / 2)
     return projectFor(graph, preset.name, mirrored(1), endCol)
+  }
+
+  if (id === 'domino') {
+    // A run that folds back and forth, then two flights of steps that part
+    // from the middle and meet again in the last lane.
+    const run = Math.floor(rows / 2), half = Math.floor(cols / 2)
+    const wide = cols >= 7 ? 2 : 1
+    for (let row = 0; row < rows; row++) {
+      if (row < run || row === rows - 1) horizontalLane(graph, row)
+      else { horizontalLane(graph, row, 0, half - 1); horizontalLane(graph, row, half, cols - 1) }
+    }
+    for (let row = 0; row < run - 1; row++) for (let k = 0; k < wide; k++) fall(graph, row, mirrored(row % 2 ? k : cols - 1 - k))
+    for (let row = run - 1; row < rows - 1; row++) {
+      const step = Math.min(half - 1, row - run + 1)
+      fall(graph, row, half - 1 - step)
+      fall(graph, row, Math.min(cols - 1, half + step))
+    }
+    return projectFor(graph, preset.name, mirrored(0), half)
   }
 
   if (id === 'garden') {

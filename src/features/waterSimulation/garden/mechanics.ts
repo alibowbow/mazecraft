@@ -126,3 +126,18 @@ export function tipperAngle(phase: TipperPhase, t: number, fill: number): number
     }
   }
 }
+
+/** The point at arc length `s` along a path, and the way the path runs there (plan angle). */
+export function pointAlong(path: readonly (readonly [number, number, number])[], s: number): { x: number; y: number; z: number; heading: number } {
+  let from = 0
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    if (from + length >= s || i === path.length - 1) {
+      const t = Math.min(1, Math.max(0, (s - from) / Math.max(1e-6, length)))
+      return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, z: a[2] + (b[2] - a[2]) * t, heading: Math.atan2(b[1] - a[1], b[0] - a[0]) }
+    }
+    from += length
+  }
+  const [x, y, z] = path[0]
+  return { x, y, z, heading: 0 }
+}
