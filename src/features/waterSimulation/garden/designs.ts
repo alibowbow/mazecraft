@@ -6,7 +6,7 @@ import type { Polyline, Ring, Vec2 } from './polygon'
  * at different levels, and spouts that pour into the next, lower basin.
  * Plan coordinates: x right, y away from the viewer, z up (metres).
  */
-export type GardenId = 'atelier' | 'cascade' | 'split' | 'serpentine' | 'garden'
+export type GardenId = 'atelier' | 'cascade' | 'split' | 'serpentine' | 'garden' | 'domino'
 
 export interface SillSpec {
   /** Polyline across a gap, from one wall centreline to another. */
@@ -48,6 +48,30 @@ export interface ChuteSpec {
   /** Crest above the basin's reference floor. */
   crest: number
   path: Vec3[]
+  /**
+   * A sluice blade shuts the chute. Water rises behind it until it spills
+   * over the blade into a bucket, whose weight hauls the blade up.
+   */
+  gate?: { blade: number; travel: number }
+  /** Hinged dominoes standing in the channel: arc length of the first and the last, and the gap between them. */
+  tiles?: { from: number; to: number; gap: number }
+}
+
+/**
+ * A hinged vessel that swings under the weight of the water it catches. A
+ * pail tips forwards and swings back; a seesaw has two trays and throws each
+ * load to the side that has just filled.
+ */
+export interface ScoopSpec {
+  kind: 'pail' | 'seesaw'
+  /** Pivot in plan and its height. */
+  at: Vec2
+  z: number
+  /** The way a pail pours; the line a seesaw rocks along. */
+  direction: Vec2
+  size: number
+  /** Length along the axle (m). */
+  width: number
 }
 
 /**
@@ -86,6 +110,8 @@ export interface SiphonSpec {
   diameter: number
   /** Pipe from the bell over the rim to its mouth (world x, y, z). */
   path: Vec3[]
+  /** A bucket wheel hung under its mouth: every flush sets it spinning. */
+  wheel?: { radius: number; width: number }
 }
 
 export interface VesselSpec {
@@ -119,6 +145,8 @@ export interface SourceSpec {
   width: number
   /** Pier silhouette; the ring garden uses a round central column. */
   round?: boolean
+  /** Share of the usual supply this spring gives (default 1). */
+  flow?: number
 }
 
 /** Planting and garden furniture, placed on the terrain (lotus: on the water). */
@@ -146,6 +174,7 @@ export interface GardenDesign {
   id: string
   vessels: VesselSpec[]
   source: SourceSpec
+  scoops?: ScoopSpec[]
   plants: { kind: PlantKind; at: Vec2; scale: number; z?: number }[]
   landscape?: LandscapeSpec
 }

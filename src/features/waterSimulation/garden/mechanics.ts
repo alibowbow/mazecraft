@@ -89,6 +89,17 @@ export function paddleCount(wheel: { overshot: boolean }): number {
   return wheel.overshot ? SPOUT_WHEEL_BUCKETS : SILL_WHEEL_PADDLES
 }
 
+/** The gate's bucket hangs this far in front of the blade, under the end of its tongue. */
+export const GATE_BUCKET_REACH = 0.44
+/** How far the bucket's rim hangs under the top of the shut blade. */
+export const GATE_BUCKET_DROP = 0.09
+export const GATE_BUCKET_RADIUS = 0.17
+export const GATE_BUCKET_DEPTH = 0.27
+/** A domino: height, thickness, and its width as a share of the channel's. */
+export const TILE_HEIGHT = 0.34
+export const TILE_THICKNESS = 0.045
+export const TILE_SHARE = 0.68
+
 const smooth = (t: number) => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x) }
 
 export type TipperPhase = 0 | 1 | 2 | 3

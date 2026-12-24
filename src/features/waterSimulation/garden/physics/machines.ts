@@ -203,7 +203,7 @@ export class NoriaWheel {
 export class SiphonPipe {
   primed = false
   flow = 0
-  private readonly area: number
+  readonly area: number
 
   constructor(readonly length: number, readonly diameter: number, readonly mouth: number, readonly trigger: number, readonly stop: number, readonly losses = 2.5) {
     this.area = Math.PI * diameter * diameter / 4

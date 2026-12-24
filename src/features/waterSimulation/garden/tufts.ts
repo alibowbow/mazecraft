@@ -99,13 +99,13 @@ function grass(seed: number): THREE.BufferGeometry {
     // Every blade rises steeply, crests and hangs: a fountain, not a star.
     const reach = (0.2 + 0.32 * out) * (0.8 + next() * 0.35), tall = (0.56 - 0.2 * out) * (0.8 + next() * 0.35), crest = 0.62 - 0.14 * out + next() * 0.08
     const spine = Array.from({ length: 9 }, (_, k) => {
-      const t = k / 8, h = t < crest ? 1 - (1 - t / crest) ** 2 : 1 - 0.95 * ((t - crest) / (1 - crest)) ** 2 * (0.3 + 0.6 * out)
+      const t = k / 8, h = t < crest ? 1 - (1 - t / crest) ** 2 : 1 - 0.95 * ((t - crest) / (1 - crest)) ** 2 * (0.2 + 0.5 * out)
       return new THREE.Vector3(0, 0, Math.max(0.01, tall * h)).addScaledVector(dir, 0.07 * out + reach * Math.pow(t, 1.5))
     })
     const turn = (next() - 0.5) * 0.9
     const side = new THREE.Vector3(-Math.sin(azimuth + turn), Math.cos(azimuth + turn), 0)
     const wide = 0.0095 + next() * 0.005, tone = (next() - 0.5) * 0.06
-    leaves.leaf(spine, side, t => wide * Math.min(1, 0.55 + t * 2) * Math.pow(1 - t, 0.55) + 0.0012, tint('#4a5f3a', tone), tint('#a3b276', tone, (next() - 0.5) * 0.02),
+    leaves.leaf(spine, side, t => wide * Math.min(1, 0.55 + t * 2) * Math.pow(1 - t, 0.55) + 0.0012, tint('#566140', tone), tint('#b0b385', tone, (next() - 0.5) * 0.02),
       new THREE.Vector3(dir.x * out * 0.8, dir.y * out * 0.8, 0.75).normalize())
   }
   return leaves.build()
@@ -120,7 +120,7 @@ function fern(seed: number): THREE.BufferGeometry {
     const reach = (inner ? 0.34 : 0.6) * (0.85 + next() * 0.28), tall = (inner ? 0.58 : 0.4) * (0.88 + next() * 0.24), tone = (next() - 0.5) * 0.04
     const at = (t: number) => new THREE.Vector3(0, 0, 0.02 + tall * (1.9 * t - 1.45 * t * t)).addScaledVector(dir, reach * Math.pow(t, 1.15))
     const soft = new THREE.Vector3(dir.x * 0.5, dir.y * 0.5, 0.85).normalize()
-    const root = tint('#3f5f35', tone), tip = tint('#86a559', tone)
+    const root = tint('#48593a', tone), tip = tint('#8c9b68', tone)
     leaves.leaf(Array.from({ length: 9 }, (_, k) => at(k / 8)), side, t => 0.009 * (1 - t) + 0.002, root, tip, soft)
     for (let n = 1; n <= nodes; n++) {
       const t = n / (nodes + 0.6), base = at(t), tangent = at(Math.min(1, t + 0.04)).sub(at(t - 0.04)).normalize()
@@ -164,7 +164,7 @@ function flowers(seed: number): THREE.BufferGeometry {
     const top = 0.17 * (1 - out * out * 0.7), side = new THREE.Vector3(-dir.y, dir.x, 0), long = 0.11 + next() * 0.05, tone = (next() - 0.5) * 0.05
     const foot = dir.clone().multiplyScalar(out * 0.34).setZ(top * 0.35)
     const spine = [0, 0.33, 0.66, 1].map(t => foot.clone().addScaledVector(dir, long * t * 0.8).add(new THREE.Vector3(0, 0, top * (1.2 * t - 0.75 * t * t))))
-    leaves.leaf(spine, side, t => 0.03 * Math.sin(Math.PI * (0.18 + t * 0.8)) + 0.001, tint('#47603c', tone), tint('#8ca56c', tone), new THREE.Vector3(dir.x * out * 0.7, dir.y * out * 0.7, 0.8).normalize())
+    leaves.leaf(spine, side, t => 0.03 * Math.sin(Math.PI * (0.18 + t * 0.8)) + 0.001, tint('#4d5e40', tone), tint('#93a274', tone), new THREE.Vector3(dir.x * out * 0.7, dir.y * out * 0.7, 0.8).normalize())
   }
   const petals = ['#f7f4ee', '#f7f4ee', '#cdbfe6', '#e6dcf2'], blooms = 26
   for (let i = 0; i < blooms; i++) {
@@ -190,6 +190,9 @@ export function tuftGeometry(kind: TuftKind, variant: number): THREE.BufferGeome
 
 export interface TuftPlacement { variant: number; matrix: THREE.Matrix4; color: THREE.Color }
 
+/** Clump size (m) at scale 1: low enough to stay beside lanterns and stones, not above them. */
+const SIZE: Record<TuftKind, number> = { grass: 0.66, fern: 0.62, shrub: 0.85, flowers: 0.72 }
+
 /** How a planting of each kind is grouped: [distance, angle, size] of every clump. */
 const GROUPS: Record<TuftKind, readonly (readonly [number, number, number])[]> = {
   grass: [[0, 0, 1], [0.44, 0.4, 0.68], [0.4, 2.5, 0.52]],
@@ -199,10 +202,11 @@ const GROUPS: Record<TuftKind, readonly (readonly [number, number, number])[]> =
 }
 
 /** A small natural group instead of a lone star: one leader with lesser companions. */
-export function tuftGroup(kind: TuftKind, x: number, y: number, ground: (x: number, y: number) => number, scale: number, seed: number): TuftPlacement[] {
+export function tuftGroup(kind: TuftKind, x: number, y: number, ground: (x: number, y: number) => number, size: number, seed: number): TuftPlacement[] {
+  const scale = size * SIZE[kind]
   const next = random(seed + 101), turn = next() * Math.PI * 2
-  return GROUPS[kind].map(([distance, angle, size], i) => {
-    const heading = turn + angle + (next() - 0.5) * 0.5, s = scale * size * (0.92 + next() * 0.16)
+  return GROUPS[kind].map(([distance, angle, part]) => {
+    const heading = turn + angle + (next() - 0.5) * 0.5, s = scale * part * (0.92 + next() * 0.16)
     const px = x + Math.cos(heading) * distance * scale, py = y + Math.sin(heading) * distance * scale
     const lean = new THREE.Quaternion().setFromEuler(new THREE.Euler((next() - 0.5) * 0.14, (next() - 0.5) * 0.14, next() * Math.PI * 2))
     return {

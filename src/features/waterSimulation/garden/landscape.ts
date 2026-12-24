@@ -253,6 +253,14 @@ function ceilings(layout: GardenLayout, grid: TerrainGrid, vessels: readonly Flo
       strip([ax, ay, edge.crest], [bx, by, edge.crest], edge.width / 2 + 0.16, CHANNEL_UNDERSIDE + 0.03 + under)
     }
   }
+  for (const { at, direction: [dx, dy], z, size, width, kind } of layout.scoops) {
+    const reach = size * (kind === 'pail' ? 0.45 : 0.75), low = z - size * (kind === 'pail' ? 0.36 : 0.1)
+    strip([at[0] - dx * reach, at[1] - dy * reach, low], [at[0] + dx * reach, at[1] + dy * reach, low], width / 2 + 0.15, under)
+  }
+  for (const { at, direction: [dx, dy], width, bucketTop, travel } of layout.gates) {
+    const low = bucketTop - travel - 0.3
+    strip([at[0], at[1], low], [at[0] + dx * 0.75, at[1] + dy * 0.75, low], width / 2 + 0.2, under)
+  }
   for (const tipper of layout.tippers) {
     const z = tipperLowest(tipper), [px, py] = tipper.pivot, [dx, dy] = tipper.direction, reach = TIPPER_ARM + 0.15
     strip([px - dx * reach, py - dy * reach, z], [px + dx * reach, py + dy * reach, z], TIPPER_RADIUS + 0.2, under)

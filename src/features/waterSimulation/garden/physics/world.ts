@@ -2,8 +2,9 @@ import type { Edge, GardenLayout } from '../layout'
 import { pathLength } from '../layout'
 import { rasterize, regionContains, type Region, type Vec2 } from '../polygon'
 import {
-  SPOUT_WHEEL_DROP, TIPPER_ARM, TIPPER_NODE, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, paddleCount, tipperPoint,
+  GATE_BUCKET_DEPTH, GATE_BUCKET_RADIUS, SPOUT_WHEEL_DROP, TILE_HEIGHT, TILE_SHARE, TIPPER_ARM, TIPPER_NODE, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, paddleCount, tipperPoint,
 } from '../mechanics'
+import { GateBody, ScoopBody, TileRow, pailShape, seesawShape } from './chain'
 import { OpenChannel } from './channel'
 import { BucketWheel, NoriaWheel, PaddleWheel, ScrewLift, SiphonPipe } from './machines'
 import { DRY, G, OVERFALL, ShallowWaterGrid } from './shallowWater'
@@ -53,7 +54,7 @@ export interface Domain {
 }
 
 interface Lip { edge: number; domain: number; cells: Int32Array; dir: Vec2; width: number; crest: number; z: number; at: Vec2; tipper: number; wheel: number }
-interface Notch { edge: number; domain: number; cells: Int32Array; dir: Vec2; width: number; crest: number; channel: number }
+interface Notch { edge: number; domain: number; cells: Int32Array; dir: Vec2; width: number; crest: number; channel: number; gate: number }
 interface Sink { edge: number; domain: number; cells: Int32Array; crest: number; perimeter: number }
 /** The faces through which a weir's crest cells pour into the pool below, and which way each looks. */
 interface Weir { edge: number; domain: number; cells: Int32Array; facesX: Int32Array; signX: Int8Array; facesY: Int32Array; signY: Int8Array }
@@ -61,7 +62,8 @@ interface Weir { edge: number; domain: number; cells: Int32Array; facesX: Int32A
 /**
  * Water in the air between a lip and the surface it falls onto, a fixed
  * record per parcel: arrival, domain, x, y, vx, vy, volume, and the strip
- * it lands on (width, axis x, y).
+ * it lands on (width, axis x, y). A domain below zero is a tipping vessel
+ * (-1 for the first one) that the water falls into on its way.
  */
 const PARCEL = 10
 
@@ -117,11 +119,19 @@ export class PhysicsWorld {
   readonly norias: (NoriaWheel | ScrewLift)[] = []
   readonly noriaIntakes: { domain: number; cells: Int32Array; trough: number; pourCell: number }[] = []
   readonly siphons: SiphonPipe[] = []
+  /** Sluice gates, domino rows and tipping vessels (see chain.ts). */
+  readonly gates: GateBody[] = []
+  readonly tiles: TileRow[] = []
+  readonly scoops: ScoopBody[] = []
+  /** Bucket wheel under each siphon's mouth, or -1. */
+  private readonly siphonWheel: number[] = []
   readonly siphonIntakes: { domain: number; cells: Int32Array; pool: Int32Array }[] = []
   private parcels = new Float64Array(PARCEL * 256)
   private parcelCount = 0
   /** What `surfaceBelow` last found: the domain and the height of its surface. */
   private hitDomain = -1
+  private hitScoop = -1
+  private hitTime = 0
   private hitSurface = 0
   private walled = false
   private overfallSpeed = 0
@@ -133,6 +143,9 @@ export class PhysicsWorld {
   private readonly rawFlow: Float64Array
   readonly liftRates: Float64Array
   readonly tipperPours: Float64Array
+  /** Per gate: flow under and over its blade; per scoop: flow over its first and last lip (m³/s, smoothed over a few ticks). */
+  readonly gateFlow: Float64Array
+  readonly scoopPours: Float64Array
   private readonly scoop = new Float64Array(64)
   time = 0
   injected = 0
@@ -149,6 +162,8 @@ export class PhysicsWorld {
     this.channelOf = new Int32Array(layout.edges.length).fill(-1)
     this.liftRates = new Float64Array(layout.lifts.length)
     this.tipperPours = new Float64Array(layout.tippers.length)
+    this.gateFlow = new Float64Array(layout.gates.length * 2)
+    this.scoopPours = new Float64Array(layout.scoops.length * 2)
     layout.vessels.forEach(vessel => this.domains.push(this.buildDomain(vessel.index, gx0, gy0)))
     this.poolDomain = Int32Array.from(layout.pools, pool => this.domains.findIndex(domain => domain.pools.has(pool.index)))
     for (const pool of layout.pools) this.poolCells.push(this.domains[this.poolDomain[pool.index]]?.pools.get(pool.index) ?? new Int32Array(0))
@@ -159,7 +174,18 @@ export class PhysicsWorld {
       this.channelOf[edge.index] = this.channels.length
       this.channels.push(new OpenChannel(edge.path!, width))
     }
-    for (const notch of this.notches) notch.channel = this.channelOf[notch.edge]
+    for (const notch of this.notches) {
+      notch.channel = this.channelOf[notch.edge]
+      notch.gate = layout.gates.findIndex(gate => gate.edge === notch.edge)
+    }
+    for (const gate of layout.gates) this.gates.push(new GateBody({
+      width: gate.width, blade: gate.blade, travel: gate.travel, bladeMass: 15, bucketMass: 4, radius: GATE_BUCKET_RADIUS, depth: GATE_BUCKET_DEPTH, leak: 0.0011,
+    }))
+    for (const run of layout.tiles) {
+      const channel = this.channels[this.channelOf[run.edge]]
+      this.tiles.push(new TileRow({ height: TILE_HEIGHT, width: channel.width * TILE_SHARE, mass: 1.6, righting: 0.4, flat: 1.32 }, channel, run.at))
+    }
+    for (const scoop of layout.scoops) this.scoops.push(new ScoopBody((scoop.kind === 'pail' ? pailShape : seesawShape)(scoop.size, scoop.width)))
     const shape = { arm: TIPPER_ARM, tail: TIPPER_TAIL, radius: TIPPER_RADIUS, rest: TIPPER_REST, tipped: TIPPER_TIPPED, node: TIPPER_NODE }
     for (let i = 0; i < layout.tippers.length; i++) this.tippers.push(new TipperBody(shape))
     this.wheelFed = new Uint8Array(layout.wheels.length)
@@ -205,6 +231,7 @@ export class PhysicsWorld {
       const edge = layout.edges[siphon.edge]
       this.siphons.push(new SiphonPipe(pathLength(siphon.path), siphon.diameter * 0.55, siphon.path[siphon.path.length - 1][2], edge.trigger!, edge.crest))
       const domain = this.poolDomain[siphon.pool]
+      this.siphonWheel.push(layout.wheels.findIndex(wheel => wheel.edge === siphon.edge))
       this.siphonIntakes.push({ domain, cells: this.cellsNear(domain, siphon.at, siphon.diameter * 1.9), pool: this.domains[domain].pools.get(siphon.pool)! })
     }
   }
@@ -312,7 +339,7 @@ export class PhysicsWorld {
           edge: edge.index, domain: this.domains.length, cells, dir, width: edge.width, crest: edge.crest, z: edge.crest, at: edge.lipEnd!,
           tipper: edge.tipper ?? -1, wheel: layout.wheels.findIndex(wheel => wheel.edge === edge.index && wheel.overshot),
         })
-      } else this.notches.push({ edge: edge.index, domain: this.domains.length, cells, dir, width: edge.width, crest: edge.crest, channel: -1 })
+      } else this.notches.push({ edge: edge.index, domain: this.domains.length, cells, dir, width: edge.width, crest: edge.crest, channel: -1, gate: -1 })
     }
     // Water passes from pool to pool over crests only: wherever else cells of
     // two pools touch, past the end of a step or a slim wall, the face is shut.
@@ -453,8 +480,12 @@ export class PhysicsWorld {
    * where gravity takes it, over a strip `width` wide along (ax, ay). Water
    * off a spout never falls back into the basin it left (`except`).
    */
-  private launch(x: number, y: number, z: number, vx: number, vy: number, volume: number, width = 0, ax = 1, ay = 0, except = -1, slow = 1): void {
+  private launch(x: number, y: number, z: number, vx: number, vy: number, volume: number, width = 0, ax = 1, ay = 0, except = -1, slow = 1, from = -1): void {
     if (volume <= 0) return
+    if (this.scoops.length && this.overScoop(x, y, z, vx, vy, from)) {
+      this.addParcel(this.hitTime, -1 - this.hitScoop, x + vx * this.hitTime, y + vy * this.hitTime, vx, vy, volume, width, ax, ay)
+      return
+    }
     // Follow the arc no more than a cell at a time, until something stands
     // as high as the water has sunk, or a wall higher still turns it back.
     const stride = Math.min(0.05, this.dx / Math.max(1e-3, Math.hypot(vx, vy))), ground = Math.sqrt(2 * Math.max(0, z) / G) + stride
@@ -469,27 +500,68 @@ export class PhysicsWorld {
       const fall = Math.sqrt(2 * (z - this.hitSurface) / G)
       if (fall <= time) { time = Math.max(fall, time - stride); break }
     }
+    this.addParcel(time * slow, under, x + vx * time, y + vy * time, vx, vy, volume, width, ax, ay)
+  }
+
+  private addParcel(delay: number, domain: number, x: number, y: number, vx: number, vy: number, volume: number, width: number, ax: number, ay: number): void {
     if ((this.parcelCount + 1) * PARCEL > this.parcels.length) {
       const grown = new Float64Array(this.parcels.length * 2)
       grown.set(this.parcels)
       this.parcels = grown
     }
     const { parcels } = this, p = this.parcelCount++ * PARCEL
-    parcels[p] = this.time + time * slow; parcels[p + 1] = under
-    parcels[p + 2] = x + vx * time; parcels[p + 3] = y + vy * time; parcels[p + 4] = vx; parcels[p + 5] = vy
+    parcels[p] = this.time + delay; parcels[p + 1] = domain
+    parcels[p + 2] = x; parcels[p + 3] = y; parcels[p + 4] = vx; parcels[p + 5] = vy
     parcels[p + 6] = volume; parcels[p + 7] = width; parcels[p + 8] = ax; parcels[p + 9] = ay
+  }
+
+  /**
+   * Does water launched like this fall through the mouth of a tipping
+   * vessel first? Leaves the highest one it meets in `hitScoop` and the
+   * time it takes in `hitTime`.
+   */
+  private overScoop(x: number, y: number, z: number, vx: number, vy: number, except: number): boolean {
+    this.hitScoop = -1
+    for (let i = 0; i < this.scoops.length; i++) {
+      if (i === except) continue
+      const { at, z: pivot, direction: [dx, dy], kind, size, width } = this.layout.scoops[i]
+      const mouth = pivot + size * (kind === 'pail' ? 0.24 : 0.48)
+      if (mouth >= z) continue
+      const time = Math.sqrt(2 * (z - mouth) / G), px = x + vx * time - at[0], py = y + vy * time - at[1]
+      const along = px * dx + py * dy, across = py * dx - px * dy
+      if (Math.abs(across) > width / 2 || along > size * (kind === 'pail' ? 0.38 : 0.68) || along < -size * (kind === 'pail' ? 0.2 : 0.68)) continue
+      if (this.hitScoop < 0 || time < this.hitTime) { this.hitScoop = i; this.hitTime = time }
+    }
+    return this.hitScoop >= 0
+  }
+
+  /** Water arriving at a tipping vessel: into the tray under it, or off its back if it hangs tipped. */
+  private catchInScoop(i: number, x: number, y: number, vx: number, vy: number, volume: number, width: number, ax: number, ay: number): void {
+    const place = this.layout.scoops[i], body = this.scoops[i], [dx, dy] = place.direction
+    if (place.kind === 'seesaw') {
+      // The divider parts the sheet between the two trays.
+      const along = (x - place.at[0]) * dx + (y - place.at[1]) * dy, half = Math.max(0.02, width / 2 * Math.abs(ax * dx + ay * dy))
+      const right = Math.max(0, Math.min(1, (along + half - body.trays[1].lips[0]) / (2 * half)))
+      body.trays[1].volume += volume * right; body.trays[0].volume += volume * (1 - right)
+      return
+    }
+    const caught = volume * Math.max(0, Math.min(1, (0.95 - body.angle) / 0.5))
+    body.trays[0].volume += caught
+    this.launch(x, y, place.z + place.size * 0.22, vx * 0.5, vy * 0.5, volume - caught, width, ax, ay, -1, 1, i)
   }
 
   /** Parcels whose time has come join the water they fall onto. */
   private land(): void {
-    const { parcels } = this
     for (let k = this.parcelCount - 1; k >= 0; k--) {
-      const p = k * PARCEL
+      // Water glancing off a pail is launched anew, which may grow the store.
+      const { parcels } = this, p = k * PARCEL
       if (parcels[p] > this.time) continue
-      this.escaped += this.domains[parcels[p + 1]].grid.deposit(
-        parcels[p + 2], parcels[p + 3], parcels[p + 6], parcels[p + 4], parcels[p + 5], LANDING_BLUR, parcels[p + 7], parcels[p + 8], parcels[p + 9])
+      const domain = parcels[p + 1], x = parcels[p + 2], y = parcels[p + 3], vx = parcels[p + 4], vy = parcels[p + 5]
+      const volume = parcels[p + 6], width = parcels[p + 7], ax = parcels[p + 8], ay = parcels[p + 9]
       const last = --this.parcelCount * PARCEL
       if (last !== p) for (let n = 0; n < PARCEL; n++) parcels[p + n] = parcels[last + n]
+      if (domain < 0) this.catchInScoop(-1 - domain, x, y, vx, vy, volume, width, ax, ay)
+      else this.escaped += this.domains[domain].grid.deposit(x, y, volume, vx, vy, LANDING_BLUR, width, ax, ay)
     }
   }
 
@@ -528,6 +600,7 @@ export class PhysicsWorld {
     // Chute intakes feed their channels.
     for (let k = 0; k < this.notches.length; k++) {
       const notch = this.notches[k], channel = this.channels[notch.channel]
+      if (notch.gate >= 0) { this.runGate(notch, dt); continue }
       const volume = this.overfall(this.domains[notch.domain].grid, notch, channel.h[0], dt)
       channel.add(0, volume, this.overfallSpeed)
       this.rawFlow[notch.edge] += volume / dt
@@ -545,7 +618,9 @@ export class PhysicsWorld {
     }
     for (let i = 0; i < this.siphons.length; i++) this.runSiphon(i, dt)
     for (let i = 0; i < this.norias.length; i++) this.runLift(i, dt)
+    for (let i = 0; i < this.tiles.length; i++) this.tiles[i].step(dt)
     this.runChannels(dt)
+    for (let i = 0; i < this.scoops.length; i++) this.runScoop(i, dt)
     for (let i = 0; i < this.tippers.length; i++) this.runTipper(i, dt)
     for (let i = 0; i < this.bucketWheels.length; i++) this.runWheel(i, dt)
     this.time += dt
@@ -558,7 +633,7 @@ export class PhysicsWorld {
   private runSource(dt: number, inflow: number): void {
     const { source, pools } = this.layout
     const brimming = this.poolLevel(source.pool) >= pools[source.pool].brim - 0.04
-    this.sourceRate = brimming ? 0 : SOURCE_FLOW * Math.max(0, Math.min(2.5, inflow))
+    this.sourceRate = brimming ? 0 : SOURCE_FLOW * (this.layout.design.source.flow ?? 1) * Math.max(0, Math.min(2.5, inflow))
     if (this.sourceRate <= 0) return
     const volume = this.sourceRate * dt
     this.injected += volume
@@ -621,6 +696,55 @@ export class PhysicsWorld {
     return volume
   }
 
+  /**
+   * A chute shut by a sluice blade: what runs under the blade shoots down the
+   * channel, what spills over it falls into the bucket on the other end of
+   * its rope, and what the bucket leaks drips into the channel below.
+   */
+  private runGate(notch: Notch, dt: number): void {
+    const gate = this.gates[notch.gate], channel = this.channels[notch.channel], { h } = this.domains[notch.domain].grid
+    const { cells } = notch, area = this.dx * this.dx, width = notch.width / cells.length
+    let under = 0, over = 0, head = 0
+    for (let k = 0; k < cells.length; k++) {
+      const c = cells[k], depth = h[c]
+      head += depth / cells.length
+      if (depth <= DRY) continue
+      const below = gate.under(depth) * width * dt, above = gate.over(depth) * width * dt, held = depth * area * 0.9
+      const share = Math.min(1, held / Math.max(1e-12, below + above))
+      h[c] -= (below + above) * share / area
+      under += below * share; over += above * share
+    }
+    channel.add(0, under, under > 0 ? Math.min(Math.sqrt(2 * G * head), under / dt / (notch.width * Math.max(0.01, Math.min(gate.lift, head) * 0.61))) : 0)
+    const drip = channel.cellNear(...this.layout.gates[notch.gate].bucket)
+    channel.add(drip, gate.fill(over))
+    gate.step(dt, head)
+    channel.add(drip, gate.leaked)
+    this.rawFlow[notch.edge] += (under + over) / dt
+    const near = Math.min(1, dt / 0.06), g = notch.gate * 2
+    this.gateFlow[g] += (under / dt - this.gateFlow[g]) * near
+    this.gateFlow[g + 1] += (over / dt - this.gateFlow[g + 1]) * near
+  }
+
+  /** Tipping vessels swing, and pour over whichever lip hangs below their water. */
+  private runScoop(i: number, dt: number): void {
+    const body = this.scoops[i], place = this.layout.scoops[i], [dx, dy] = place.direction
+    body.step(dt)
+    const near = Math.min(1, dt / 0.05), lastTray = body.trays.length - 1
+    for (let side = 0; side < 2; side++) this.scoopPours[i * 2 + side] += (body.trays[side ? lastTray : 0].poured[side] / dt - this.scoopPours[i * 2 + side]) * near
+    for (let t = 0; t < body.trays.length; t++) {
+      const tray = body.trays[t]
+      for (let side = 0; side < 2; side++) {
+        const volume = tray.poured[side]
+        if (volume <= 0) continue
+        // Over the divider the water only changes trays.
+        if (body.trays.length > 1 && side !== t) { body.trays[1 - t].volume += volume; continue }
+        const out = side ? 1 : -1, x = tray.lips[side * 2], z = tray.lips[side * 2 + 1]
+        const speed = out * Math.min(1.6, Math.max(0.15, tray.pourSpeed + out * body.speed * z))
+        this.launch(place.at[0] + dx * x, place.at[1] + dy * x, place.z + z, dx * speed, dy * speed, volume, place.width * SHEET, -dy, dx, -1, 1, i)
+      }
+    }
+  }
+
   /** Bell siphon: the pipe draws from under its bell; above it the standpipe overflows as a ring weir. */
   private runSiphon(i: number, dt: number): void {
     const siphon = this.layout.siphons[i], intake = this.siphonIntakes[i], pipe = this.siphons[i], { grid } = this.domains[intake.domain]
@@ -631,8 +755,13 @@ export class PhysicsWorld {
     const taken = grid.withdraw(intake.cells, wanted)
     if (taken < q * dt * 0.5 && pipe.primed) pipe.primed = false
     this.rawFlow[siphon.edge] += taken / dt
-    const mouth = siphon.path[siphon.path.length - 1]
-    this.launch(mouth[0], mouth[1], mouth[2], 0, 0, taken)
+    const mouth = siphon.path[siphon.path.length - 1], wheel = this.siphonWheel[i]
+    if (wheel >= 0) {
+      if (taken <= 0) return
+      this.wheelFed[wheel] = 1
+      const fall = Math.max(0, mouth[2] - this.layout.wheels[wheel].z - this.layout.wheels[wheel].radius)
+      this.spill(wheel, this.bucketWheels[wheel]!.step(dt, taken, 0.35, Math.hypot(pipe.flow / pipe.area, Math.sqrt(2 * G * fall))), 0.5)
+    } else this.launch(mouth[0], mouth[1], mouth[2], 0, 0, taken)
   }
 
   /** Norias and screws: the motor turns them, they scoop from the sump and pour into their trough. */
@@ -739,6 +868,8 @@ export class PhysicsWorld {
     for (const channel of this.channels) sum += channel.volume()
     for (let k = 0; k < this.parcelCount; k++) sum += this.parcels[k * PARCEL + 6]
     for (const tube of this.tippers) sum += tube.volume
+    for (const scoop of this.scoops) sum += scoop.held()
+    for (const gate of this.gates) sum += gate.volume
     for (const wheel of this.bucketWheels) if (wheel) sum += wheel.held()
     for (const noria of this.norias) sum += noria.held()
     return sum
@@ -748,12 +879,15 @@ export class PhysicsWorld {
     for (const domain of this.domains) { domain.grid.reset(); domain.behind = 0 }
     for (const channel of this.channels) channel.reset()
     for (const tube of this.tippers) tube.reset()
+    for (const scoop of this.scoops) scoop.reset()
+    for (const gate of this.gates) gate.reset()
+    for (const row of this.tiles) row.reset()
     for (const wheel of this.bucketWheels) wheel?.reset()
     for (const wheel of this.paddleWheels) wheel?.reset()
     for (const noria of this.norias) noria.reset()
     for (const pipe of this.siphons) pipe.reset()
     this.parcelCount = 0
-    this.discharge.fill(0); this.rawFlow.fill(0); this.liftRates.fill(0); this.tipperPours.fill(0)
+    this.discharge.fill(0); this.rawFlow.fill(0); this.liftRates.fill(0); this.tipperPours.fill(0); this.gateFlow.fill(0); this.scoopPours.fill(0)
     this.time = 0; this.injected = 0; this.drained = 0; this.escaped = 0; this.sourceRate = 0; this.drainRate = 0
   }
 }

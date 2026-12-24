@@ -60,7 +60,17 @@ export interface GardenState {
   readonly surfaceGrid: SurfaceGrid
   /** Floating bodies (Rapier): x, y, z, qx, qy, qz, qw, kind per body. */
   readonly floaters: Float32Array
+  /** Per sluice gate: opening under the blade (m), load of its bucket (0–1), flow under and flow over the blade (m³/s). */
+  readonly gates: Float32Array
+  /** Lean of every domino (rad, downstream), run after run. */
+  readonly tiles: Float32Array
+  /** Per tipping vessel: swing (rad), water in its trays (m³), and what pours over its first and last lip (m³/s). */
+  readonly scoops: Float32Array
 }
+
+/** Numbers per gate and per tipping vessel in the state. */
+export const GATE_STATE = 4
+export const SCOOP_STATE = 5
 
 export { NO_WATER, type SurfaceGrid } from './physics/surface'
 
@@ -109,6 +119,9 @@ export class GardenSimulation {
   /** Rigid bodies riding the water (Rapier), once enabled. */
   private floaterWorld: FloaterWorld | null = null
   private floaterClock = 0
+  private readonly gates: Float32Array
+  private readonly tiles: Float32Array
+  private readonly scoops: Float32Array
   private readonly deviceTipper: Float32Array
   private readonly deviceWheel: Float32Array
 
@@ -133,6 +146,9 @@ export class GardenSimulation {
     this.deviceWheel = new Float32Array(layout.wheels.length)
     this.noriaAngles = new Float32Array(layout.lifts.length)
     this.noriaPots = new Float32Array(layout.lifts.length * NORIA_POTS)
+    this.gates = new Float32Array(layout.gates.length * GATE_STATE)
+    this.tiles = new Float32Array(layout.tiles.reduce((sum, run) => sum + run.at.length, 0))
+    this.scoops = new Float32Array(layout.scoops.length * SCOOP_STATE)
     const cells = grid.rows * grid.cols
     this.depth = new Float32Array(cells)
     this.velocity = new Float32Array(cells * 2)
@@ -288,6 +304,14 @@ export class GardenSimulation {
       }
     })
     world.siphons.forEach((pipe, i) => { this.siphonPrimed[i] = pipe.primed ? 1 : 0 })
+    world.gates.forEach((gate, i) => {
+      this.gates.set([gate.lift, gate.volume / gate.capacity, world.gateFlow[i * 2], world.gateFlow[i * 2 + 1]], i * GATE_STATE)
+    })
+    layout.tiles.forEach((run, i) => this.tiles.set(world.tiles[i].angles, run.first))
+    world.scoops.forEach(({ angle, trays }, i) => {
+      const last = trays[trays.length - 1]
+      this.scoops.set([angle, trays[0].volume, trays.length > 1 ? last.volume : 0, world.scoopPours[i * 2], world.scoopPours[i * 2 + 1]], i * SCOOP_STATE)
+    })
     stored = world.stored()
     this.fillSurface()
     let maxVelocity = 0
@@ -302,6 +326,7 @@ export class GardenSimulation {
         channelFlow: this.channelFlow, liftLoads: this.liftLoads, siphonPrimed: this.siphonPrimed,
         wheelAngles: this.wheelAngles, noriaAngles: this.noriaAngles, noriaPots: this.noriaPots,
         surface: this.surface, bed: this.bed, surfaceGrid: this.plan.grid,
+        gates: this.gates, tiles: this.tiles, scoops: this.scoops,
         floaters: this.floaterWorld ? this.floaterWorld.snapshot() : NO_FLOATERS,
       },
       diagnostics: {

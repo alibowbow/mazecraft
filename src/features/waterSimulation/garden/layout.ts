@@ -1,12 +1,12 @@
 import type { GardenKey } from './index'
 import { createGardenDesign } from './collection'
-import { SOURCE_THROW, type ChuteSpec, type GardenDesign, type GardenId, type LiftSpec, type SiphonSpec, type Vec3, type VesselSpec } from './designs'
+import { SOURCE_THROW, type ChuteSpec, type GardenDesign, type GardenId, type LiftSpec, type ScoopSpec, type SiphonSpec, type Vec3, type VesselSpec } from './designs'
 import {
   boundsOf, difference, offset, polygon, regionArea, regionContains, regions, simplifyRing, soften, strokes, union,
   type Bounds, type Region, type Shape2, type Vec2,
 } from './polygon'
 import {
-  SILL_WHEEL_LIFT, SILL_WHEEL_RADIUS, SILL_WHEEL_REACH, SPOUT_WHEEL_DROP, spoutWheelRadius, TIPPER_RADIUS, tipperFrame, tipperLanding, type TipperFrame,
+  GATE_BUCKET_DROP, GATE_BUCKET_REACH, SILL_WHEEL_LIFT, SILL_WHEEL_RADIUS, SILL_WHEEL_REACH, SPOUT_WHEEL_DROP, spoutWheelRadius, TIPPER_RADIUS, tipperFrame, tipperLanding, type TipperFrame,
 } from './mechanics'
 
 /** Walls are cut this far under their faces so water edges hide inside them. */
@@ -128,6 +128,28 @@ export interface Wheel {
   span: number
 }
 
+/** A sluice gate in the mouth of a chute, and the bucket that hauls it up. */
+export interface Gate {
+  index: number
+  edge: number
+  /** Middle of the blade's foot: the outer face of the rim, at the chute's crest. */
+  at: Vec2
+  direction: Vec2
+  width: number
+  crest: number
+  blade: number
+  travel: number
+  /** Axis of the hanging bucket, and its rim while the gate is shut. */
+  bucket: Vec2
+  bucketTop: number
+}
+
+/** A row of dominoes standing in a chute: `first` is its first tile among all the garden's tiles. */
+export interface TileRun { index: number; edge: number; first: number; at: number[] }
+
+/** A tipping vessel and the pool it stands in. */
+export interface Scoop extends ScoopSpec { index: number; pool: number; base: number }
+
 export interface GardenLayout {
   id: string
   design: GardenDesign
@@ -138,6 +160,9 @@ export interface GardenLayout {
   wheels: Wheel[]
   lifts: Lift[]
   siphons: Siphon[]
+  gates: Gate[]
+  tiles: TileRun[]
+  scoops: Scoop[]
   source: { pool: number; tower: Vec2; lip: Vec2; landing: Vec2; lipZ: number; width: number; direction: Vec2; round: boolean }
   bounds: Bounds
   height: number
@@ -305,7 +330,7 @@ export function compileGarden(design: GardenDesign): GardenLayout {
       })
     } else if (spout.device === 'wheel') spoutWheels.push(edge.index)
   }
-  const lifts: Lift[] = [], siphons: Siphon[] = []
+  const lifts: Lift[] = [], siphons: Siphon[] = [], gates: Gate[] = [], tiles: TileRun[] = []
   for (const { vessel, chute } of pendingChutes) {
     const spec = design.vessels[vessel]
     const direction = normalize(chute.direction)
@@ -320,6 +345,19 @@ export function compileGarden(design: GardenDesign): GardenLayout {
       points: [chute.at], normal: direction, lipStart: add(chute.at, direction, -spec.rimWidth / 2), lipEnd: [chute.path[0][0], chute.path[0][1]],
       landing, path: chute.path.slice(), delay: pathLength(chute.path) / CHUTE_SPEED,
     })
+    const edge = edges.length - 1, crest = spec.floor + chute.crest
+    if (chute.gate) {
+      const face = add(chute.at, direction, spec.rimWidth / 2)
+      gates.push({
+        index: gates.length, edge, at: face, direction, width: chute.width, crest, ...chute.gate,
+        bucket: add(face, direction, GATE_BUCKET_REACH), bucketTop: crest + chute.gate.blade - GATE_BUCKET_DROP,
+      })
+    }
+    if (chute.tiles) {
+      const { from, to, gap } = chute.tiles, count = Math.max(1, Math.round((to - from) / gap) + 1)
+      const first = tiles.reduce((sum, run) => sum + run.at.length, 0)
+      tiles.push({ index: tiles.length, edge, first, at: Array.from({ length: count }, (_, k) => from + (to - from) * (count > 1 ? k / (count - 1) : 0)) })
+    }
   }
   for (const { vessel, lift } of pendingLifts) {
     const spec = design.vessels[vessel]
@@ -400,6 +438,13 @@ export function compileGarden(design: GardenDesign): GardenLayout {
       span: edge.width * 0.46 + 0.1,
     })
   }
+  for (const siphon of siphons) if (siphon.wheel) {
+    const edge = edges[siphon.edge], { radius, width } = siphon.wheel, mouth = siphon.path[siphon.path.length - 1]
+    wheels.push({
+      index: wheels.length, edge: edge.index, center: add([mouth[0], mouth[1]], edge.normal, radius * 0.4), z: mouth[2] - 0.07 - radius,
+      axis: [-edge.normal[1], edge.normal[0]], direction: edge.normal, radius, width, overshot: true, base: pools[edge.b].floor, span: width / 2 + 0.1,
+    })
+  }
   for (const index of sillWheels) {
     const edge = edges[index]
     const { point, tangent } = midpoint(edge.points)
@@ -409,6 +454,11 @@ export function compileGarden(design: GardenDesign): GardenLayout {
       base: pools[edge.b].brim, span: edge.width / 2 + 0.07,
     })
   }
+  const scoops = (design.scoops ?? []).map((scoop, index): Scoop => {
+    const pool = findPool(scoop.at, scoop.z)
+    if (!pool) throw new Error(`${design.id}: scoop ${index} stands outside every basin`)
+    return { ...scoop, direction: normalize(scoop.direction), index, pool: pool.index, base: pool.floor }
+  })
   const { source: sourceSpec } = design
   const direction = normalize([sourceSpec.lip[0] - sourceSpec.tower[0], sourceSpec.lip[1] - sourceSpec.tower[1]])
   const landing = add(sourceSpec.lip, direction, SOURCE_THROW)
@@ -423,7 +473,7 @@ export function compileGarden(design: GardenDesign): GardenLayout {
       : [add(lift.center, normalize(lift.direction), lift.radius), add(lift.center, normalize(lift.direction), -lift.radius)]),
   ])
   return {
-    id: design.id, design, vessels, pools, edges, tippers, wheels, lifts, siphons,
+    id: design.id, design, vessels, pools, edges, tippers, wheels, lifts, siphons, gates, tiles, scoops,
     source: { pool: sourcePool.index, tower: sourceSpec.tower, lip: sourceSpec.lip, landing, lipZ: sourceSpec.lipZ, width: sourceSpec.width, direction, round: !!sourceSpec.round },
     bounds, height: Math.max(sourceSpec.lipZ + 0.3, ...vessels.map(vessel => vessel.top),
       ...edges.flatMap(edge => edge.path?.map(point => point[2] + 0.2) ?? []),

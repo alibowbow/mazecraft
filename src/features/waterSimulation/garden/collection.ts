@@ -1,7 +1,7 @@
-import { difference, offset, polygon, regionArea, regions, soften, type Polyline, type Ring, type Vec2 } from './polygon'
+import { difference, offset, polygon, regionArea, regions, soften, strokes, union, type Polyline, type Ring, type Vec2 } from './polygon'
 import {
   arc, circle, filleted, latticeRim, meander, NORIA_CLEARANCE, NORIA_TROUGH_DROP, roundBasin, roundedRect, SOURCE_THROW, source,
-  type Cell, type GardenDesign, type GardenId, type LandscapeSpec, type SillSpec, type Vec3, type VesselSpec,
+  type Cell, type GardenDesign, type GardenId, type LandscapeSpec, type ScoopSpec, type SillSpec, type Vec3, type VesselSpec,
 } from './designs'
 
 /**
@@ -141,6 +141,7 @@ function turned(design: GardenDesign, angle: number): GardenDesign {
       drain: vessel.drain && { ...vessel.drain, at: p2(vessel.drain.at) },
     })),
     source: { ...spring, tower: p2(spring.tower), lip: p2(spring.lip) },
+    scoops: design.scoops?.map(scoop => ({ ...scoop, at: p2(scoop.at), direction: p2(scoop.direction) })),
     plants: design.plants.map(plant => ({ ...plant, at: p2(plant.at) })),
     landscape: landscape && {
       ...landscape, island: landscape.island && ring(landscape.island),
@@ -489,7 +490,83 @@ function waterGarden(): GardenDesign {
   }, VIEW_TURN)
 }
 
-const builders: Record<GardenId, () => GardenDesign> = { atelier, cascade, split, serpentine, garden: waterGarden }
+// ---------------------------------------------------------------------------
+// 6. Water dominoes
+
+function domino(): GardenDesign {
+  // Laid out from the pond up: every machine needs the height of the one it feeds.
+  const courtFloor = 0.98, courtHeight = 0.56, courtTop = courtFloor + courtHeight, terrace = 0.2
+  const stage: Vec2 = [0, 0.8]
+  // Two flights of pails open from the seesaw like arms round the pond. Each
+  // pail stands a stride further out and a step down, turned a little more.
+  const steps = 4, stride = 0.46, drop = 0.4, turn = 0.26, low = courtFloor + terrace + 0.32
+  const flight = (side: number) => {
+    let at: Vec2 = [side * 0.92, stage[1]]
+    return Array.from({ length: steps }, (_, k) => {
+      const heading = -k * turn, half = heading - turn / 2, here = at
+      at = [at[0] + side * Math.cos(half) * stride, at[1] + Math.sin(half) * stride]
+      return { at: here, direction: [side * Math.cos(heading), Math.sin(heading)] as Vec2 }
+    })
+  }
+  const flights = [flight(-1), flight(1)]
+  const pails = flights.flatMap(pairs => pairs.map(({ at, direction }, k): ScoopSpec => (
+    { kind: 'pail', at, direction, z: low + (steps - 1 - k) * drop, size: 0.8 - k * 0.03, width: 0.75 })))
+  const seesaw: ScoopSpec = { kind: 'seesaw', at: stage, z: low + (steps - 1) * drop + 0.25, direction: [1, 0], size: 0.95, width: 0.86 }
+  // One crescent of water catches them all; the siphon stands in its lobe.
+  const arms = flights.map(pairs => {
+    const { at, direction } = pairs[steps - 1]
+    return [stage, ...pairs.map(pair => pair.at), [at[0] + direction[0] * 0.72, at[1] + direction[1] * 0.72] as Vec2]
+  })
+  const court = regions(soften(union(strokes(arms.map(points => ({ points })), 0.72), polygon(blob(0, -0.12, 1.12, 0.98))), 0.35, 0.3))
+    .reduce((a, b) => regionArea(b) > regionArea(a) ? b : a).outer
+  const weirs = flights.map(([first, second]): SillSpec => {
+    const middle: Vec2 = [(first.at[0] + second.at[0]) / 2, (first.at[1] + second.at[1]) / 2], [dx, dy] = second.direction
+    return { points: [rimPoint(court, middle, [-dy, dx]), rimPoint(court, middle, [dy, -dx])], crest: terrace }
+  })
+  const bell: Vec2 = [0, -0.5], mouth: Vec2 = [0, -2.02]
+  const arena = basin({
+    name: 'domino-court', floor: courtFloor, wallHeight: courtHeight, outline: court, sills: weirs,
+    floors: flights.map(pairs => ({ seed: pairs[steps - 1].at, offset: terrace - 0.03 })),
+    siphons: [{
+      at: bell, trigger: 0.15, stop: 0.05, diameter: 0.32, wheel: { radius: 0.36, width: 0.62 },
+      path: [[...bell, courtFloor + 0.05], [...bell, courtTop + 0.14], [...mouth, courtTop + 0.14], [...mouth, courtFloor - 0.06]],
+    }],
+  })
+  // The domino run: out of the sluice, along the hill and back, and home to the seesaw.
+  const dam: Vec2 = [1.3, 4.12], end = seesaw.z + 0.64, spill = 0.46, grade = 0.036, face = dam[0] - THIN_RIM / 2
+  const plan = filleted([[face - 0.4, dam[1]], [-2.85, dam[1]], [-2.85, 3.06], [2.85, 3.06], [2.85, 2.0], [0, 2.0], [0, stage[1] + 0.48]], 0.46)
+  let run = 0
+  const lengths = plan.map((p, i) => i ? (run += Math.hypot(p[0] - plan[i - 1][0], p[1] - plan[i - 1][1])) : 0)
+  const foot = end + run * grade, crest = foot + spill
+  const flume: Vec3[] = [
+    // A steep ogee: the bucket hangs clear of it.
+    ...[[0, 0], [0.05, 0.02], [0.12, 0.13], [0.2, 0.29], [0.3, 0.41]].map(([out, z]): Vec3 => [face - out, dam[1], crest - z]),
+    ...plan.map((p, i): Vec3 => [p[0], p[1], foot - lengths[i] * grade]),
+  ]
+  const reservoir = basin({
+    name: 'sluice-reservoir', floor: crest - 0.05, wallHeight: 0.6, outline: blob(dam[0] + 1.18, dam[1] + 0.12, 1.2, 0.86, [[2, 0.02, 0]]),
+    chutes: [{ at: dam, direction: [-1, 0], width: 0.44, crest: 0.05, path: flume, gate: { blade: 0.25, travel: 0.13 }, tiles: { from: 0.95, to: run + 0.35, gap: 0.27 } }],
+  })
+  const pond = blob(0, -2.95, 2.3, 1.36, [[2, 0.03, 0]])
+  return turned({
+    id: 'domino', vessels: [reservoir, arena, lotusPond(pond, [0, -3.7])], scoops: [...pails, seesaw],
+    source: { ...source([dam[0] + 1.35, dam[1] + 0.2], [1.15, 1.0], crest + 0.55 + 0.32, 0.42), flow: 0.65 },
+    plants: [
+      { kind: 'pine', at: [-4.1, 4.9], scale: 1.25 }, { kind: 'maple', at: [4.6, 1.5], scale: 1.05 }, { kind: 'olive', at: [-4.4, 0.6], scale: 1.1 },
+      { kind: 'lotus', at: [-1.35, -3.2], scale: 0.9, z: 0.18 }, { kind: 'lotus', at: [1.45, -2.75], scale: 0.75, z: 0.18 },
+      { kind: 'lantern', at: [3.0, -1.75], scale: 0.95 }, { kind: 'grass', at: [3.6, -2.3], scale: 0.9 }, { kind: 'fern', at: [-3.3, -1.5], scale: 0.9 },
+      { kind: 'flowers', at: [-3.0, -2.2], scale: 0.9 }, { kind: 'flowers', at: [4.3, 0.2], scale: 0.8 }, { kind: 'stones', at: [-3.7, -2.9], scale: 0.9 },
+      { kind: 'grass', at: [-4.6, 2.4], scale: 1 }, { kind: 'fern', at: [4.6, 4.2], scale: 0.9 }, { kind: 'rosemary', at: [-0.4, 5.5], scale: 1 },
+    ],
+    landscape: {
+      hill: 0.8,
+      mounds: [{ at: [2.5, 4.6], radius: 4.4, height: 2.3 }, { at: [-2.2, 4.4], radius: 3.8, height: 1.7 }],
+      paths: [[[3.9, -3.7], [3.3, -3.1], [3.3, -2.3], [3.7, -1.5], [4.0, -0.7]]],
+    },
+  }, VIEW_TURN)
+}
+
+const builders: Record<GardenId, () => GardenDesign> = { atelier, cascade, split, serpentine, garden: waterGarden, domino }
 
 export const GARDEN_IDS = Object.keys(builders) as GardenId[]
 

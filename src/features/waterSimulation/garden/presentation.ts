@@ -18,6 +18,7 @@ import { GardenShadows } from './shadows'
 import { GardenFalls } from './falls'
 import { GardenPlants, PLANT_HEIGHT } from './plants'
 import { flowerSpots, GardenLandscape, gardenTerrain, type Terrain } from './landscape'
+import { ChainDevices } from './chainDevices'
 import { GardenDevices } from './devices'
 import { GardenChannels } from './channels'
 import { createGardenSky } from './environment'
@@ -98,6 +99,7 @@ export class GardenPresentation3D {
   private readonly plants: GardenPlants
   private readonly floaters = new GardenFloaters()
   private readonly devices: GardenDevices
+  private readonly chain: ChainDevices
   private readonly channels: GardenChannels
   private shadowFrame = 0
   private readonly sun = new THREE.DirectionalLight(0xfff4e2, 3)
@@ -226,6 +228,8 @@ export class GardenPresentation3D {
 
     this.devices = new GardenDevices(layout, this.trimMaterial, brass)
     this.content.add(this.devices.group)
+    this.chain = new ChainDevices(layout, this.trimMaterial, brass)
+    this.content.add(this.chain.group)
     this.channels = new GardenChannels(layout, this.uniforms)
     this.content.add(this.channels.mesh)
     this.falls = new GardenFalls(layout, this.uniforms)
@@ -396,11 +400,11 @@ export class GardenPresentation3D {
     this.uniforms.uGardenTime.value = state.time
     this.trackWater(state)
     this.falls.update(state, this.inflow)
-    this.devices.update(state)
+    this.devices.update(state); this.chain.update(state)
     const floating = this.floaters.update(state.floaters)
     this.channels.update(state)
     // Moving machinery casts moving shadows: refresh them at a gentle rate.
-    if ((this.devices.moved || floating) && ++this.shadowFrame % 3 === 0) {
+    if ((this.devices.moved || this.chain.moved || floating) && ++this.shadowFrame % 3 === 0) {
       this.sun.shadow.needsUpdate = true
       this.renderer.shadowMap.needsUpdate = true
     }
@@ -594,7 +598,7 @@ export class GardenPresentation3D {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.landscape.dispose(); this.falls.dispose(); this.plants.dispose(); this.floaters.dispose(); this.devices.dispose(); this.channels.dispose()
+    this.landscape.dispose(); this.falls.dispose(); this.plants.dispose(); this.floaters.dispose(); this.devices.dispose(); this.chain.dispose(); this.channels.dispose()
     for (const geometry of this.geometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
     for (const uniform of [this.uniforms.uGardenField, this.uniforms.uShore, this.uniforms.uFoam, this.uniforms.uRipplesA, this.uniforms.uRipplesB, this.uniforms.uOwner]) uniform.value.dispose()
