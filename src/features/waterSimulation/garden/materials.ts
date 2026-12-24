@@ -896,41 +896,6 @@ export function createDropletMaterial(uniforms: GardenUniforms): THREE.MeshBasic
   return material
 }
 
-/**
- * Warm sand ground: fine grain, broad mottling and a contact occlusion halo
- * from the plan field. It fades exactly into the background colour so the
- * studio has no visible horizon edge.
- */
-export function createGroundMaterial(uniforms: GardenUniforms, center: THREE.Vector2, radius: number): { material: THREE.MeshStandardMaterial; background: THREE.IUniform<THREE.Color> } {
-  const background = { value: new THREE.Color(0xf0e7da) }
-  const material = new THREE.MeshStandardMaterial({ color: 0xd9c8b0, roughness: 0.93, metalness: 0, envMapIntensity: 0.6 })
-  material.onBeforeCompile = shader => {
-    inject(shader, uniforms)
-    Object.assign(shader.uniforms, { uBackgroundColor: background, uGroundCenter: { value: center }, uGroundRadius: { value: radius } })
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <dithering_pars_fragment>', `#include <dithering_pars_fragment>
-        uniform vec3 uBackgroundColor;
-        uniform vec2 uGroundCenter;
-        uniform float uGroundRadius;`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        vec2 sandP = vGardenWorld.xy;
-        float sand = gardenNoise(sandP * 0.6) * 0.5 + gardenNoise(sandP * 2.3) * 0.3 + gardenNoise(sandP * 9.0) * 0.2;
-        float grain = gardenHash(floor(sandP * 220.0));
-        diffuseColor.rgb *= 0.93 + sand * 0.1 + (grain - 0.5) * 0.05;`)
-      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-        vec4 groundField = gardenField(vGardenWorld.xy);
-        float outside = groundField.b >= 0.5 ? (groundField.b - 0.5) * 2.0 * 2.0 : 0.0;
-        float contact = mix(0.45, 1.0, smoothstep(0.0, 0.9, outside));
-        reflectedLight.indirectDiffuse *= contact;
-        reflectedLight.directDiffuse *= mix(1.0, contact, 0.3);`)
-      .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>
-        float groundFade = smoothstep(uGroundRadius * 1.1, uGroundRadius * 2.4, length(vGardenWorld.xy - uGroundCenter));
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, uBackgroundColor, groundFade);`)
-  }
-  material.customProgramCacheKey = () => 'garden-sand-ground-v3'
-  return { material, background }
-}
-
 export interface ChannelUniforms {
   uChannelFlow: THREE.IUniform<THREE.DataTexture>
 }

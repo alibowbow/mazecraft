@@ -521,12 +521,6 @@ export function routeSills(maze: Lattice, route: Cell[], fractions: number[], av
   return result
 }
 
-/** Where a spout's water meets the pool below (matches the layout compiler). */
-export function spoutLanding(spout: { at: Vec2; direction: Vec2 }, rimWidth: number, length: number): Vec2 {
-  const reach = rimWidth / 2 + length + 0.2
-  return [spout.at[0] + spout.direction[0] * reach, spout.at[1] + spout.direction[1] * reach]
-}
-
 /** A round basin with no inner walls. */
 export function roundBasin(name: string, center: Vec2, radius: number, floor: number, wallHeight: number, rimWidth: number, extra: Partial<VesselSpec> = {}): VesselSpec {
   return {
@@ -554,7 +548,6 @@ export const NORIA_TROUGH_DROP = 0.47
 // ---------------------------------------------------------------------------
 // Shared proportions
 
-export const WALL = 0.34
 export const RIM = 0.5
 /** Horizontal travel of the source pour, lip to landing (m). */
 export const SOURCE_THROW = 0.3
