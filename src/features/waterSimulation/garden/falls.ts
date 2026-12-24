@@ -366,9 +366,11 @@ export class GardenFalls {
     for (const siphon of layout.siphons) {
       const edge = layout.edges[siphon.edge], q = Math.max(0, state.discharge[edge.index])
       const outlet = siphon.path[siphon.path.length - 1], inlet = siphon.path[0], across = Math.hypot(outlet[0] - inlet[0], outlet[1] - inlet[1]) || 1
-      // A full-bore jet straight down out of the pipe mouth.
-      const jet = this.pour(index++, { x: outlet[0], y: outlet[1], z: outlet[2] + 0.01, way: [(outlet[0] - inlet[0]) / across, (outlet[1] - inlet[1]) / across], out: 0, down: 1.6, level: level(edge.b), width: siphon.diameter * 0.8, thickness: siphon.diameter * 0.8, gather: 0.1, aeration: 1, strength: THREE.MathUtils.smoothstep(q, 0, 0.02) })
-      this.land(jet.x, jet.y, jet.z, [0, 0], siphon.diameter * 0.9, jet.strength * Math.min(1, q * 16))
+      // A round jet straight down out of the pipe mouth, as thick as its flow and drawn thinner as it speeds up.
+      const bore = Math.min(siphon.diameter * 0.8, Math.max(0.05, Math.sqrt(q / 1.6 * 4 / Math.PI)))
+      const way: [number, number] = [(outlet[0] - inlet[0]) / across, (outlet[1] - inlet[1]) / across]
+      const jet = this.pour(index++, { x: outlet[0] + way[0] * bore * 0.4, y: outlet[1] + way[1] * bore * 0.4, z: outlet[2] + 0.01, way, out: 0, down: 1.6, level: level(edge.b), width: bore, thickness: bore, gather: -0.2, aeration: 0.8, strength: THREE.MathUtils.smoothstep(q, 0, 0.02) })
+      this.land(outlet[0], outlet[1], jet.z, [0, 0], siphon.diameter * 0.5 + bore * 0.5, jet.strength * Math.min(1, q * 16))
     }
     const drain = layout.edges.find(edge => edge.kind === 'drain')
     if (drain) {

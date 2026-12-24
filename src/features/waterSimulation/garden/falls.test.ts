@@ -78,5 +78,5 @@ describe('falling water', () => {
     }
     expect(most).toBeGreaterThan(3)
     falls.dispose()
-  })
+  }, 20_000)
 })

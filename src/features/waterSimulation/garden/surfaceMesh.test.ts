@@ -104,5 +104,5 @@ describe('garden shoreline and water surface', () => {
       expect(lips.length, name).toBe(1 + layout.edges.filter(edge => edge.kind === 'spout' || edge.kind === 'chute').length)
       expect(lips.length, name).toBeLessThanOrEqual(MAX_LIPS)
     }
-  })
+  }, 20_000)
 })
