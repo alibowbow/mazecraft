@@ -142,8 +142,8 @@ const FALL_BODY_GLSL = /* glsl */ `
   float fallSway(float s, float t, float lod) {
     float drop = fallDrop(t), birth = uFallClock - t, x = s * 0.5 * uFallWidth;
     float strand = textureLod(uFoam, vec2(x * 0.86 + uSeed * 2.3, birth * 0.55 + uSeed), lod + 0.8).g;
-    float gust = textureLod(uFoam, vec2(x * 0.7 + uSeed * 7.0, birth * 1.1), lod + 1.0).a;
-    float sway = ((strand - 0.5) * 0.05 + (gust - 0.5) * 0.045) * smoothstep(0.0, 0.3, drop) + (gust - 0.5) * 0.12 * smoothstep(0.2, 1.0, drop);
+    float gust = textureLod(uFoam, vec2(x * 0.7 + uSeed * 7.0, birth * 0.8), lod + 1.0).a;
+    float sway = ((strand - 0.5) * 0.05 + (gust - 0.5) * 0.045) * smoothstep(0.0, 0.3, drop) + (gust - 0.5) * 0.07 * smoothstep(0.2, 1.0, drop);
     return sway * (1.0 - uHeld * (1.0 - smoothstep(0.02, 0.16, (fallFoot(s) - t) * fallSpeed(t))));
   }
   /**
@@ -294,9 +294,10 @@ export function createFallMaterial(uniforms: GardenUniforms, clock: THREE.IUnifo
         #endif`)
       .replace('#include <begin_vertex>', `
         float half0 = max(fallHalf(position.x, t, 2.0), 0.0004), reach = fallReach(t);
-        float sideways = textureLod(uFoam, vec2((uFallClock - t) * 0.6 + 0.31, uSeed * 4.9 + position.x * uFallWidth * 0.32), 2.0).a - 0.5;
+        // Strands lean apart slowly: nothing in the air pushes them to and fro on the way down.
+        float sideways = textureLod(uFoam, vec2((uFallClock - t) * 0.17 + 0.31, uSeed * 4.9 + position.x * uFallWidth * 0.6), 2.0).a - 0.5;
         vec3 transformed = uStart + outwards * (uLaunch.x * t + uLip.x * toLip) - vec3(0.0, 0.0, drop + uLip.y * toLip * (2.0 + toLip))
-          + across * (position.x * reach * fallEdge(position.x, t) + sideways * 0.14 * min(drop, 0.7))
+          + across * (position.x * reach * fallEdge(position.x, t) + sideways * 0.12 * min(drop, 0.8))
           + skin * ((position.y * half0 - 0.5 * fallThick(t)) * smoothstep(-1.0, -0.3, position.z) + fallSway(position.x, t, 2.0));
         vStrand = vec4(position.x, t + toLip * uLip.x / uLaunch.x, position.y, -toLip);
         vAlong = along;
@@ -397,7 +398,7 @@ export function createFallMaterial(uniforms: GardenUniforms, clock: THREE.IUnifo
       .replace('#include <lights_physical_fragment>', SPECULAR_AA_GLSL)
       .replace('#include <transmission_fragment>', OPTICS_GLSL)
   }
-  material.customProgramCacheKey = () => 'garden-falling-water-v4'
+  material.customProgramCacheKey = () => 'garden-falling-water-v5'
   return { material, uniforms: own }
 }
 
@@ -444,6 +445,6 @@ export function createVesselWaterMaterial(uniforms: GardenUniforms): { material:
       .replace('#include <lights_physical_fragment>', SPECULAR_AA_GLSL)
       .replace('#include <transmission_fragment>', OPTICS_GLSL)
   }
-  material.customProgramCacheKey = () => 'garden-vessel-water-v4'
+  material.customProgramCacheKey = () => 'garden-vessel-water-v5'
   return { material, uniforms: own }
 }
