@@ -8,15 +8,16 @@ import { gardenLayout, type GardenLayout } from './layout'
 import { FAR, gardenField } from './flowField'
 import { buildGardenSolids } from './geometry'
 import { sceneColorFor } from './post'
-import { CinematicDirector } from './cinematic'
+import { CinematicDirector, frontCell, type FrontCells } from './cinematic'
 import { GardenFloaters } from './floaters3d'
 import type { Listener } from './sound'
 import { createCeramicMaterial, createGardenUniforms, createGlazeUniforms, createWallDepthMaterial, createWaterMaterial, type GardenUniforms } from './materials'
 import { shoreField } from './shore'
 import { buildBedSurface, buildWaterSurface } from './surfaceMesh'
 import { GardenShadows } from './shadows'
+import { createVesselWaterMaterial } from './fallingWater'
 import { GardenFalls } from './falls'
-import { GardenPlants, PLANT_HEIGHT } from './plants'
+import { GardenLotus, GardenPlants, PLANT_HEIGHT } from './plants'
 import { flowerSpots, GardenLandscape, gardenTerrain, type Terrain } from './landscape'
 import { chainAction, ChainDevices } from './chainDevices'
 import { GardenDevices } from './devices'
@@ -92,16 +93,21 @@ export class GardenPresentation3D {
   private readonly terrain: Terrain
   private readonly landscape: GardenLandscape
   private readonly groundBackground: THREE.IUniform<THREE.Color>
+  /** Water standing in the source bowl, buckets and pots. */
+  private readonly vesselWater: ReturnType<typeof createVesselWaterMaterial>
   private readonly soilMaterial = new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 })
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly materials: THREE.Material[] = []
   private readonly falls: GardenFalls
   private readonly plants: GardenPlants
+  private readonly lotus: GardenLotus
   private readonly floaters = new GardenFloaters()
   private readonly devices: GardenDevices
   private readonly chain: ChainDevices
   private readonly channels: GardenChannels
   private shadowFrame = 0
+  /** Something has moved since the shadows were last drawn. */
+  private shadowStale = false
   private readonly sun = new THREE.DirectionalLight(0xfff4e2, 3)
   private readonly shadows = new GardenShadows()
   private readonly glaze = createGlazeUniforms()
@@ -122,8 +128,9 @@ export class GardenPresentation3D {
   private focusHeight = 0
   private focusTime: number | null = null
   private view: { width: number; height: number; zoom: number; panX: number; panY: number; orientation: THREE.Quaternion } | null = null
-  /** Per pool: bed cells sorted by wetting key, to find the tip of a front. */
-  private readonly frontCells: { keys: Float32Array; points: Float32Array }[]
+  /** Per pool: its bed cells, to find the tip of a front, and the cell where it last was (-1: dry). */
+  private readonly frontCells: FrontCells[]
+  private readonly frontTips: Int32Array
   private readonly channelPaths: [number, number, number][][]
   /** When each pool / channel first took water, to follow the newest arrival. */
   private readonly started: Float64Array
@@ -137,6 +144,7 @@ export class GardenPresentation3D {
     this.scene.name = `water-garden-${id}`
     const shore = shoreField(layout)
     this.uniforms = createGardenUniforms(gardenField(layout), shore)
+    this.vesselWater = createVesselWaterMaterial(this.uniforms)
     const { bounds } = layout
     this.center = new THREE.Vector3((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, layout.height * 0.35)
     this.extent = new THREE.Vector3(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, layout.height)
@@ -152,6 +160,7 @@ export class GardenPresentation3D {
       list.sort((a, b) => a.key - b.key)
       return { keys: Float32Array.from(list, cell => cell.key), points: Float32Array.from(list.flatMap(cell => [cell.x, cell.y])) }
     })
+    this.frontTips = new Int32Array(layout.pools.length).fill(-1)
     this.channelPaths = transportEdges(layout).map(edge => resample(edge.path!, 0.1).map(p => [p[0], p[1], p[2]] as [number, number, number]))
     this.started = new Float64Array(layout.pools.length + this.channelPaths.length).fill(-1)
     // Devices worth a close look, for the cinematic camera's tour.
@@ -176,7 +185,7 @@ export class GardenPresentation3D {
     this.groundBackground = this.landscape.background
     this.overview = this.measureOverview()
     const wallDepth = createWallDepthMaterial(this.uniforms)
-    this.materials.push(this.wallMaterial, this.bedMaterial, this.trimMaterial, this.waterMaterial, this.soilMaterial, wallDepth)
+    this.materials.push(this.wallMaterial, this.bedMaterial, this.trimMaterial, this.waterMaterial, this.vesselWater.material, this.soilMaterial, wallDepth)
 
     const solids = buildGardenSolids(layout, this.terrain.height)
     const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, name: string, cast = true) => {
@@ -218,9 +227,7 @@ export class GardenPresentation3D {
     this.materials.push(brass, opening)
     mesh(solids.brass, brass, 'garden-brass-pipe-and-drains')
     mesh(solids.openings, opening, 'garden-pipe-bore-and-drain-holes', false)
-    const bowl = new THREE.MeshPhysicalMaterial({ color: 0x9fdfe2, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.72, envMapIntensity: 1.4, ior: 1.333 })
-    this.materials.push(bowl)
-    mesh(solids.bowl, bowl, 'garden-source-bowl-water', false)
+    mesh(solids.bowl, this.vesselWater.material, 'garden-source-bowl-water', false)
     // The water sheet shares the bed's height field and rides above it.
     const water = mesh(buildWaterSurface(layout, surface, shore), this.waterMaterial, 'garden-pool-water', false)
     water.frustumCulled = false
@@ -228,18 +235,21 @@ export class GardenPresentation3D {
 
     this.scene.add(this.landscape.group)
 
-    this.devices = new GardenDevices(layout, this.trimMaterial, brass)
+    this.devices = new GardenDevices(layout, this.trimMaterial, brass, this.vesselWater.material)
     this.content.add(this.devices.group)
-    this.chain = new ChainDevices(layout, this.trimMaterial, brass, this.uniforms)
+    this.chain = new ChainDevices(layout, this.trimMaterial, brass, this.vesselWater.material)
     this.content.add(this.chain.group)
     this.channels = new GardenChannels(layout, this.uniforms)
     this.content.add(this.channels.mesh)
     this.falls = new GardenFalls(layout, this.uniforms)
     this.content.add(this.falls.group)
+    this.lotus = new GardenLotus(layout, surface)
+    this.content.add(this.lotus.group)
     this.plants = new GardenPlants()
     layout.design.plants.forEach((plant, i) => {
+      if (plant.kind === 'lotus') return
       // Planting keeps clear of every basin and channel and stands on the
-      // terrain; an authored height (on an island, on the water) is exact.
+      // terrain; an authored height (on an island) is exact.
       const [x, y] = plant.z === undefined ? this.terrain.settle(plant.at, 0.12 + 0.24 * plant.scale) : plant.at
       this.plants.add(plant.kind, x, y, plant.z ?? this.terrain.height(x, y), plant.scale, 17 + i * 31, plant.z === undefined ? this.terrain.height : undefined)
     })
@@ -383,7 +393,8 @@ export class GardenPresentation3D {
       water.attenuationDistance = 0.3 + (1 - opacity) * 1.1
     }
     this.falls.setTint(water.attenuationColor, water.attenuationDistance)
-    this.chain.setTint(water.attenuationColor, water.attenuationDistance)
+    this.vesselWater.uniforms.uFallTint.value.copy(water.attenuationColor)
+    this.vesselWater.uniforms.uFallDepth.value = water.attenuationDistance
     this.channels.setTint(water.attenuationColor, water.attenuationDistance)
   }
 
@@ -394,7 +405,7 @@ export class GardenPresentation3D {
 
   setBasinSnapshot(snapshot: BasinSnapshot): void {
     if (this.disposed || !('garden' in snapshot)) return
-    const state = this.state = (snapshot as GardenSnapshot).garden
+    const before = this.state, state = this.state = (snapshot as GardenSnapshot).garden
     if (state.surface.length === this.surfaceData.length) {
       const data = this.surfaceData, source = state.surface
       for (let k = 0; k < source.length; k++) data[k] = THREE.DataUtils.toHalfFloat(source[k])
@@ -404,10 +415,14 @@ export class GardenPresentation3D {
     this.trackWater(state)
     this.falls.update(state, this.inflow)
     this.devices.update(state); this.chain.update(state)
-    const floating = this.floaters.update(state.floaters)
+    const floating = this.floaters.update(state.floaters), lifted = this.lotus.update(state)
     this.channels.update(state)
-    // Moving machinery casts moving shadows: refresh them at a gentle rate.
-    if ((this.devices.moved || this.chain.moved || floating) && ++this.shadowFrame % 3 === 0) {
+    if (this.devices.moved || this.chain.moved || floating || lifted) this.shadowStale = true
+    // Moving machinery casts moving shadows: refresh them at a gentle rate,
+    // but at once when time stands still (a restart, a toy dropped in a
+    // pause), for no other snapshot may follow.
+    if (this.shadowStale && (++this.shadowFrame % 3 === 0 || (before && state.time <= before.time))) {
+      this.shadowStale = false
       this.sun.shadow.needsUpdate = true
       this.renderer.shadowMap.needsUpdate = true
     }
@@ -481,9 +496,8 @@ export class GardenPresentation3D {
       head = null
       const cells = this.frontCells[i]
       if (front >= FAR || !cells.keys.length) return
-      let low = 0, high = cells.keys.length - 1
-      while (low < high) { const mid = (low + high + 1) >> 1; if (cells.keys[mid] <= front) low = mid; else high = mid - 1 }
-      head = new THREE.Vector3(cells.points[low * 2], cells.points[low * 2 + 1], state.levels[i])
+      const tip = this.frontTips[i] = frontCell(cells, front, this.frontTips[i])
+      head = new THREE.Vector3(cells.points[tip * 2], cells.points[tip * 2 + 1], state.levels[i])
     })
     this.channelPaths.forEach((path, c) => {
       const slot = this.layout.pools.length + c
@@ -521,7 +535,7 @@ export class GardenPresentation3D {
   }
 
   private trackWater(state: GardenSnapshot['garden']): void {
-    if (state.time < 1e-6 || (this.state && state.fronts.every(front => front < 0))) this.started.fill(-1)
+    if (state.time < 1e-6 || (this.state && state.fronts.every(front => front < 0))) { this.started.fill(-1); this.frontTips.fill(-1) }
     const now = performance.now() / 1000
     const dt = this.focusTime === null ? 0 : Math.min(0.25, Math.max(0, now - this.focusTime))
     this.focusTime = now
@@ -603,7 +617,7 @@ export class GardenPresentation3D {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.landscape.dispose(); this.falls.dispose(); this.plants.dispose(); this.floaters.dispose(); this.devices.dispose(); this.chain.dispose(); this.channels.dispose()
+    this.landscape.dispose(); this.falls.dispose(); this.plants.dispose(); this.lotus.dispose(); this.floaters.dispose(); this.devices.dispose(); this.chain.dispose(); this.channels.dispose()
     for (const geometry of this.geometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
     for (const uniform of [this.uniforms.uGardenField, this.uniforms.uShore, this.uniforms.uFoam, this.uniforms.uRipplesA, this.uniforms.uRipplesB, this.uniforms.uOwner]) uniform.value.dispose()

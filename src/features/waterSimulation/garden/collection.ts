@@ -288,7 +288,7 @@ function cascade(): GardenDesign {
     plants: [
       { kind: 'pine', at: [-4.0, 5.4], scale: 1.5 }, { kind: 'maple', at: [4.9, 2.4], scale: 1.35 },
       { kind: 'pine', at: [4.9, -1.1], scale: 1.0 }, { kind: 'maple', at: [-5.0, 0.4], scale: 1.1 },
-      { kind: 'lotus', at: [-1.7, -5.4], scale: 1.1, z: 0.18 }, { kind: 'lotus', at: [-0.4, -6.2], scale: 0.85, z: 0.18 },
+      { kind: 'lotus', at: [-1.3, -5.1], scale: 1.1, z: 0.18 }, { kind: 'lotus', at: [-0.4, -6.2], scale: 0.85, z: 0.18 },
       { kind: 'lantern', at: [4.2, -4.9], scale: 1 }, { kind: 'stones', at: [4.4, -3.0], scale: 1.0 },
       { kind: 'fern', at: [-2.0, -3.6], scale: 1.2 }, { kind: 'fern', at: [4.4, 0.8], scale: 1.0 }, { kind: 'grass', at: [-3.4, -4.0], scale: 1 },
       { kind: 'grass', at: [3.6, -6.5], scale: 1 }, { kind: 'stones', at: [-4.3, -2.4], scale: 1.1 }, { kind: 'flowers', at: [3.7, -5.6], scale: 0.9 },

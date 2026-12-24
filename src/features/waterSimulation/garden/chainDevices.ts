@@ -1,9 +1,7 @@
 import * as THREE from 'three'
-import { createVesselWaterMaterial } from './fallingWater'
 import type { Gate, GardenLayout, Scoop } from './layout'
 import { GATE_BUCKET_DEPTH, GATE_BUCKET_DROP, GATE_BUCKET_RADIUS, GATE_BUCKET_REACH, pointAlong, TILE_HEIGHT, TILE_SHARE, TILE_THICKNESS } from './mechanics'
 import { PAIL, SEESAW, SEESAW_FOOT, Tray, pailShape, seesawShape } from './physics/chain'
-import type { GardenUniforms } from './materials'
 import { GATE_STATE, SCOOP_STATE, type GardenState } from './simulation'
 import { board, createWoodMaterial, grained, merged, strut } from './timber'
 
@@ -124,12 +122,10 @@ export class ChainDevices {
   private readonly teak = createWoodMaterial('#b08f69', '#6d4e36', 95, { roughness: 0.55 })
   private readonly copper = new THREE.MeshPhysicalMaterial({ color: 0xe2b190, metalness: 1, roughness: 0.3, envMapIntensity: 1.2, side: THREE.DoubleSide })
   private readonly rope = new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.95 })
-  private readonly water: ReturnType<typeof createVesselWaterMaterial>
 
-  constructor(private readonly layout: GardenLayout, private readonly ceramic: THREE.Material, private readonly brass: THREE.Material, uniforms: GardenUniforms) {
+  constructor(private readonly layout: GardenLayout, private readonly ceramic: THREE.Material, private readonly brass: THREE.Material, private readonly water: THREE.Material) {
     this.group.name = 'garden-chain-machinery'
-    this.water = createVesselWaterMaterial(uniforms)
-    this.materials.push(this.teak, this.copper, this.rope, this.water.material)
+    this.materials.push(this.teak, this.copper, this.rope)
     for (const gate of layout.gates) this.sluices.push(this.buildSluice(gate))
     for (const scoop of layout.scoops) this.scoops.push(scoop.kind === 'pail' ? this.buildPail(scoop) : this.buildSeesaw(scoop))
     const count = layout.tiles.reduce((sum, run) => sum + run.at.length, 0)
@@ -148,7 +144,7 @@ export class ChainDevices {
 
   /** The level surface of the water in a tray; scaled and moved every frame. */
   private surface(parent: THREE.Object3D): THREE.Mesh {
-    const mesh = this.mesh(new THREE.PlaneGeometry(1, 1), this.water.material, parent, 'garden-scoop-water')
+    const mesh = this.mesh(new THREE.PlaneGeometry(1, 1), this.water, parent, 'garden-scoop-water')
     mesh.castShadow = false; mesh.renderOrder = 4
     return mesh
   }
@@ -258,7 +254,7 @@ export class ChainDevices {
     handle.rotateX(Math.PI / 2); handle.rotateZ(Math.PI / 2); handle.scale(1, 1, 0.95); handle.translate(0, 0, -0.03)
     hoops.push(handle)
     this.mesh(merged(hoops), this.brass, bucket, 'garden-sluice-hoops')
-    const water = this.mesh(new THREE.CircleGeometry(R - 0.012, 28), this.water.material, bucket, 'garden-scoop-water')
+    const water = this.mesh(new THREE.CircleGeometry(R - 0.012, 28), this.water, bucket, 'garden-scoop-water')
     water.castShadow = false; water.renderOrder = 4
     return { gate, blade, bucket, ropes, pulleys, water, top }
   }
@@ -465,11 +461,6 @@ export class ChainDevices {
     const { mesh, tile, local } = this.pips!
     local.forEach((at, k) => mesh.setMatrixAt(k, matrix.multiplyMatrices(placed[tile[k]], at)))
     for (const item of [...this.tiles, mesh]) item.instanceMatrix.needsUpdate = true
-  }
-
-  /** Buckets hold the same water as the pools. */
-  setTint(color: THREE.Color, distance: number): void {
-    this.water.uniforms.uFallTint.value.copy(color); this.water.uniforms.uFallDepth.value = distance
   }
 
   dispose(): void {

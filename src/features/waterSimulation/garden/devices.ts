@@ -103,7 +103,6 @@ export class GardenDevices {
   private readonly tippers: Part[] = []
   private readonly wheels: (Part & { spin: number; angle: number })[] = []
   private readonly norias: Noria[] = []
-  private readonly bucketWater = new THREE.MeshPhysicalMaterial({ color: 0x8fd3d8, roughness: 0.05, ior: 1.333, transparent: true, opacity: 0.62 })
   private readonly geometries: THREE.BufferGeometry[] = []
   /** Screw pockets by lift and fill (in tenths), built on first use. */
   private readonly pocketShapes = new Map<string, THREE.BufferGeometry>()
@@ -116,7 +115,7 @@ export class GardenDevices {
   /** Set whenever a part moved, so the caller can refresh the shadows. */
   moved = false
 
-  constructor(private readonly layout: GardenLayout, private readonly ceramic: THREE.Material, private readonly brass: THREE.Material) {
+  constructor(private readonly layout: GardenLayout, private readonly ceramic: THREE.Material, private readonly brass: THREE.Material, private readonly water: THREE.Material) {
     this.group.name = 'garden-machinery'
     for (const tipper of layout.tippers) this.tippers.push(this.buildTipper(tipper))
     for (const wheel of layout.wheels) this.wheels.push({ ...this.buildWheel(wheel), spin: 0, angle: wheel.index * 0.7 })
@@ -321,7 +320,7 @@ export class GardenDevices {
       // Its water stays level while the pot swings: a child that counter-rotates.
       const anchor = new THREE.Object3D()
       anchor.position.set(Math.sin(a) * NORIA_POT_RADIUS(R), mid, -Math.cos(a) * NORIA_POT_RADIUS(R))
-      const fill = new THREE.Mesh(this.potWater, this.bucketWater)
+      const fill = new THREE.Mesh(this.potWater, this.water)
       fill.name = 'garden-noria-bucket-water'
       fill.visible = false
       anchor.add(fill)
@@ -410,7 +409,7 @@ export class GardenDevices {
     const count = Math.max(2, Math.floor(L / SCREW_PITCH))
     for (let k = 0; k < count; k++) {
       const anchor = new THREE.Object3D()
-      const fill = new THREE.Mesh(this.pocketShape(lift, 0.5), this.bucketWater)
+      const fill = new THREE.Mesh(this.pocketShape(lift, 0.5), this.water)
       fill.name = 'garden-screw-pocket-water'
       fill.visible = false
       anchor.add(fill)
@@ -505,7 +504,7 @@ export class GardenDevices {
   dispose(): void {
     for (const geometry of this.geometries) geometry.dispose()
     this.potWater.dispose(); for (const shape of this.pocketShapes.values()) shape.dispose(); this.flightMaterial.dispose()
-    this.bamboo.dispose(); this.teak.dispose(); this.bucketWater.dispose()
+    this.bamboo.dispose(); this.teak.dispose();
     this.group.clear()
   }
 }

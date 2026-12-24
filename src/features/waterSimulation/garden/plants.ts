@@ -1,6 +1,10 @@
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { PlantKind } from './designs'
+import type { GardenLayout } from './layout'
+import type { SurfacePlan } from './physics/surface'
+import { regionContains, type Vec2 } from './polygon'
+import type { GardenSnapshot } from './simulation'
 import { createTuftMaterial, tuftGeometry, tuftGroup, type TuftKind, type TuftPlacement } from './tufts'
 
 type V3 = THREE.Vector3
@@ -285,12 +289,121 @@ function lanternGeometry(): THREE.BufferGeometry {
   return lantern
 }
 
+/** Leaves lit mostly as part of their crown (`aCrown`), with a soft `glow` of sun shining through them. */
+function createLeafMaterial(name: string, roughness: number, glow: number): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness: 0, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 0.65 })
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aCrown;\nvarying vec3 vCrown;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrown = normalMatrix * aCrown;')
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCrown;')
+      // A leaf is shaded mostly as a piece of its crown's rounded surface.
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        normal = normalize(normal * (dot(normal, vCrown) < 0.0 ? -0.55 : 0.55) + normalize(vCrown));`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        // Sunlight transmitted through thin leaves.
+        #if NUM_DIR_LIGHTS > 0
+          float backLit = max(0.0, 0.25 - dot(normal, directionalLights[0].direction));
+          reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * backLit * ${glow.toFixed(2)};
+        #endif`)
+  }
+  material.customProgramCacheKey = () => `garden-foliage-v2-${glow}`
+  material.name = name
+  return material
+}
+
+/**
+ * A lotus around its root on the water: floating pads about a metre across,
+ * with one or two blooms. A pad that would not lie `clear` is left out.
+ */
+export function lotusGeometry(s: number, seed: number, clear: (x: number, y: number, r: number) => boolean): THREE.BufferGeometry {
+  const roll = dice(seed), parts: THREE.BufferGeometry[] = [], placed: { x: number; y: number; r: number }[] = []
+  const put = (geometry: THREE.BufferGeometry, at: V3, size: number, color: THREE.Color, tilt = 0) => {
+    const turn = new THREE.Quaternion().setFromUnitVectors(Z, vec(roll(-tilt, tilt), roll(-tilt, tilt), 1).normalize()).multiply(new THREE.Quaternion().setFromAxisAngle(Z, roll(0, 6.283)))
+    const shades = geometry.getAttribute('color')
+    for (let i = 0; i < shades.count; i++) shades.setXYZ(i, shades.getX(i) * color.r, shades.getY(i) * color.g, shades.getZ(i) * color.b)
+    parts.push(geometry.applyMatrix4(new THREE.Matrix4().compose(at, turn, vec(size, size, size))))
+  }
+  const green = new THREE.Color('#7f9a66'), olive = new THREE.Color('#9aa36a')
+  for (let tries = 0; tries < 90 && placed.length < 7; tries++) {
+    const r = (placed.length < 2 ? roll(0.17, 0.22) : roll(0.09, 0.16)) * s, a = roll(0, 6.283), d = Math.sqrt(roll()) * 0.46 * s, x = Math.cos(a) * d, y = Math.sin(a) * d
+    if (!clear(x, y, r) || placed.some(pad => Math.hypot(pad.x - x, pad.y - y) < (pad.r + r) * 0.98)) continue
+    placed.push({ x, y, r })
+    put(lotusPadGeometry(), vec(x, y, 0.008 + 0.002 * placed.length), r, green.clone().lerp(olive, roll(0, 1)).multiplyScalar(roll(0.9, 1.1)), 0.015)
+  }
+  placed.slice(0, s > 0.75 ? 2 : 1).forEach((pad, k) => {
+    const a = Math.atan2(pad.y, pad.x) + 2.4, size = roll(0.1, 0.125) * s * (k ? 0.75 : 1), tall = roll(0.05, 0.09) * s
+    const at = vec(pad.x + Math.cos(a) * pad.r * 0.85, pad.y + Math.sin(a) * pad.r * 0.85, tall)
+    const stem = new THREE.CylinderGeometry(0.008 * s, 0.008 * s, tall, 5, 1, true).rotateX(Math.PI / 2)
+    stem.deleteAttribute('uv')
+    stem.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(stem.getAttribute('position').count * 3).fill(1), 3))
+    put(stem, vec(at.x, at.y, tall / 2), 1, green)
+    put(lotusBloomGeometry(), at, size, new THREE.Color('#fbf1ee'), 0.15)
+  })
+  const plant = mergeGeometries(parts, false)!
+  parts.forEach(part => part.dispose())
+  plant.setAttribute('aCrown', new THREE.Float32BufferAttribute(Array.from({ length: plant.getAttribute('position').count }, () => [0, 0, 1]).flat(), 3))
+  return plant
+}
+
+/** The garden's lotus, each plant one mesh of its own: it rests on the bed until water comes and lifts it. */
+export class GardenLotus {
+  readonly group = new THREE.Group()
+  private readonly material = createLeafMaterial('lotus', 0.6, 0.16)
+  private readonly plants: { mesh: THREE.Mesh; texels: number[]; rest: number; shadow: number }[] = []
+  private time = 0
+
+  constructor(layout: GardenLayout, { grid, bed }: SurfacePlan) {
+    this.group.name = 'garden-lotus'
+    // Drawn after the water, which would otherwise show them again, bent, as if they lay on its bed.
+    this.material.transparent = this.material.forceSinglePass = true
+    layout.design.plants.forEach(({ kind, at: [x, y], scale }, i) => {
+      const pool = kind === 'lotus' && layout.pools.find(({ region }) => regionContains(region, [x, y]))
+      if (!pool) return
+      const inside = (at: Vec2) => regionContains(pool.region, at)
+      const ring = (px: number, py: number, r: number) => Array.from({ length: 12 }, (_, k): Vec2 => [x + px + Math.cos(k / 6 * Math.PI) * r, y + py + Math.sin(k / 6 * Math.PI) * r])
+      // Clear of the walls, and of a brass drain that would stand through a resting pad.
+      const drain = layout.edges.find(edge => edge.a === pool.index && edge.kind === 'drain')?.points[0]
+      const clear = (px: number, py: number, r: number) => ring(px, py, r * 1.05).every(inside) && !(drain && Math.hypot(x + px - drain[0], y + py - drain[1]) < r + 0.18)
+      const mesh = new THREE.Mesh(lotusGeometry(scale, 17 + i * 31, clear), this.material)
+      const under: Vec2[] = [[x, y], ...ring(0, 0, 0.45 * scale).filter(inside)]
+      const texels = under.map(([px, py]) => Math.floor((py - grid.y0) / grid.cell) * grid.width + Math.floor((px - grid.x0) / grid.cell))
+      const rest = bed[texels[0]] + 0.015
+      mesh.name = 'lotus'; mesh.castShadow = true; mesh.receiveShadow = true
+      mesh.position.set(x, y, rest)
+      this.group.add(mesh)
+      this.plants.push({ mesh, texels, rest, shadow: rest })
+    })
+  }
+
+  /** Returns whether a plant has moved far enough since its last shadow to need a new one. */
+  update({ time, surface }: GardenSnapshot['garden']): boolean {
+    // Pads lie on the highest water under them (a drain draws its own down) and
+    // follow the level, not its ripples; a restart sets them down at once.
+    const ease = time < this.time ? 1 : 1 - Math.exp((this.time - time) / 0.8)
+    this.time = time
+    let moved = false
+    for (const plant of this.plants) {
+      const { position } = plant.mesh, wet = plant.texels.filter(t => surface[t * 4 + 1] > 0)
+      position.z += (Math.max(plant.rest, ...wet.map(t => surface[t * 4])) - position.z) * ease
+      if (Math.abs(position.z - plant.shadow) < 0.004) continue
+      plant.shadow = position.z
+      moved = true
+    }
+    return moved
+  }
+
+  dispose(): void {
+    for (const { mesh } of this.plants) mesh.geometry.dispose()
+    this.material.dispose()
+  }
+}
+
 interface Batch { matrices: number[]; colors: number[]; crowns: number[] }
 const batch = (): Batch => ({ matrices: [], colors: [], crowns: [] })
 
 /**
  * Garden planting: pruned pines, maples, cypresses, olives, low shrubs,
- * grasses, flowers, lotus, ferns, boulders and stone lanterns. Every kind of
+ * grasses, flowers, ferns, boulders and stone lanterns. Every kind of
  * leaf is one instanced mesh and all wood is one merged mesh, so a whole
  * garden costs a handful of draw calls; leaves are lit as part of their
  * crown, with a soft back-light for sun shining through them.
@@ -350,7 +463,7 @@ export class GardenPlants {
    * Plant one at (x, y, z). `ground` follows uneven ground for kinds that
    * spread; without it everything stands level at z.
    */
-  add(kind: PlantKind, x: number, y: number, z: number, scale: number, seed: number, ground: (x: number, y: number) => number = () => z): void {
+  add(kind: Exclude<PlantKind, 'lotus'>, x: number, y: number, z: number, scale: number, seed: number, ground: (x: number, y: number) => number = () => z): void {
     const tuft = TUFTS[kind]
     if (tuft) {
       for (const placement of tuftGroup(tuft, x, y, ground, scale, seed)) {
@@ -369,7 +482,6 @@ export class GardenPlants {
     else if (kind === 'rosemary') this.rosemary(root, scale, roll, ground)
     else if (kind === 'grass') this.grass(root, scale, roll)
     else if (kind === 'flowers') this.flowers(root, scale, roll, ground)
-    else if (kind === 'lotus') this.lotus(root, scale, roll)
     else if (kind === 'lantern') this.lantern(root, scale, roll)
     else this.fern(root, scale, roll)
   }
@@ -539,23 +651,6 @@ export class GardenPlants {
     }
   }
 
-  /** Floating pads about a metre across, with one or two blooms. */
-  private lotus(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    const green = new THREE.Color('#7f9a66'), olive = new THREE.Color('#9aa36a'), placed: { x: number; y: number; r: number }[] = []
-    for (let tries = 0; tries < 90 && placed.length < 7; tries++) {
-      const r = (placed.length < 2 ? roll(0.17, 0.22) : roll(0.09, 0.16)) * s, a = roll(0, 6.283), d = Math.sqrt(roll()) * 0.46 * s, px = Math.cos(a) * d, py = Math.sin(a) * d
-      if (placed.some(pad => Math.hypot(pad.x - px, pad.y - py) < (pad.r + r) * 0.98)) continue
-      placed.push({ x: px, y: py, r })
-      this.put('lotus-pads', root.clone().add(vec(px, py, 0.004 * placed.length)), vec(roll(-0.03, 0.03), roll(-0.03, 0.03), 1), roll(0, 6.283), vec(r, r, r), green.clone().lerp(olive, roll(0, 1)).multiplyScalar(roll(0.9, 1.1)))
-    }
-    for (let k = 0; k < (s > 0.75 ? 2 : 1); k++) {
-      const pad = placed[k], a = Math.atan2(pad.y, pad.x) + 2.4, size = roll(0.1, 0.125) * s * (k ? 0.75 : 1), tall = roll(0.05, 0.09) * s
-      const at = root.clone().add(vec(pad.x + Math.cos(a) * pad.r * 0.85, pad.y + Math.sin(a) * pad.r * 0.85, tall))
-      this.limb([at.clone().add(vec(0, 0, -tall - 0.05 * s)), at], 0.008 * s, 0.008 * s, green, 5)
-      this.put('lotus-blooms', at, vec(roll(-0.15, 0.15), roll(-0.15, 0.15), 1), roll(0, 6.283), vec(size, size, size), new THREE.Color('#fbf1ee'))
-    }
-  }
-
   private lantern(root: V3, s: number, roll: ReturnType<typeof dice>) {
     this.put('stone-lanterns', root, Z, roll(-0.3, 0.3), vec(s, s, s), new THREE.Color('#b3ab9c'))
     this.put('lantern-light', root.clone().add(vec(0, 0, 0.668 * s)), Z, 0, vec(s, s, s), new THREE.Color('#ffd9a0'))
@@ -598,27 +693,7 @@ export class GardenPlants {
   }
 
   build(): void {
-    const foliage = (name: string, roughness: number, glow: number) => {
-      const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness: 0, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 0.65 })
-      material.onBeforeCompile = shader => {
-        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aCrown;\nvarying vec3 vCrown;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrown = normalMatrix * aCrown;')
-        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCrown;')
-          // A leaf is shaded mostly as a piece of its crown's rounded surface.
-          .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-            normal = normalize(normal * (dot(normal, vCrown) < 0.0 ? -0.55 : 0.55) + normalize(vCrown));`)
-          .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-            // Sunlight transmitted through thin leaves.
-            #if NUM_DIR_LIGHTS > 0
-              float backLit = max(0.0, 0.25 - dot(normal, directionalLights[0].direction));
-              reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * backLit * ${glow.toFixed(2)};
-            #endif`)
-      }
-      material.customProgramCacheKey = () => `garden-foliage-v2-${glow}`
-      material.name = name
-      return material
-    }
-    const matt = foliage('matt leaves', 0.8, 0.07), thin = foliage('thin leaves', 0.6, 0.16), solid = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true, envMapIntensity: 0.5 })
+    const matt = createLeafMaterial('matt leaves', 0.8, 0.07), thin = createLeafMaterial('thin leaves', 0.6, 0.16), solid = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, vertexColors: true, envMapIntensity: 0.5 })
     const stone = createStoneMaterial(0.55), light = new THREE.MeshBasicMaterial({ color: 0xffffff })
     this.disposables.push(matt, thin, solid, stone, light)
     const kinds: Record<string, [() => THREE.BufferGeometry, THREE.Material]> = {
@@ -630,8 +705,6 @@ export class GardenPlants {
       'fern-leaflets': [() => leafGeometry(0.16, 3, 0.1), thin],
       blades: [bladeGeometry, thin],
       blossoms: [blossomGeometry, thin],
-      'lotus-pads': [lotusPadGeometry, thin],
-      'lotus-blooms': [lotusBloomGeometry, thin],
       boulders: [() => boulderGeometry(), stone],
       'stone-lanterns': [lanternGeometry, stone],
       'lantern-light': [() => new THREE.CylinderGeometry(0.098, 0.098, 0.11, 6).rotateX(Math.PI / 2), light],

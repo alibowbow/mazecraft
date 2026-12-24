@@ -285,7 +285,7 @@ export function createVesselWaterMaterial(uniforms: GardenUniforms): { material:
         // It never quite settles: small waves cross from two sides.
         vec2 slope = texture2D(uRipplesA, vGardenWorld.xy * 1.7 + uGardenTime * vec2(0.21, 0.13)).xy
           + texture2D(uRipplesA, vGardenWorld.yx * 1.2 - uGardenTime * vec2(0.17, 0.11)).xy - 1.0;
-        vec3 fallNormal = normalize(vec3(slope * 0.3, 1.0));
+        vec3 fallNormal = normalize(inverseTransformDirection(normal, viewMatrix) + vec3(slope * 0.3, 0.0));
         float thick = 0.05, air = 0.0;
         normal = normalize((viewMatrix * vec4(fallNormal, 0.0)).xyz);`)
       .replace('#include <lights_physical_fragment>', SPECULAR_AA_GLSL)
