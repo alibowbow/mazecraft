@@ -325,7 +325,9 @@ export class ChainDevices {
     for (const s of [-1, 1]) {
       // Raised end lips, and the two cheeks that carry the trough on its axle.
       const end = strut(new THREE.Vector3(s * reach, 0, foot - 0.012), new THREE.Vector3(s * lip[0], 0, lip[1]), 0.022)
-      end.scale(1, width / 0.022, 1)
+      // Exactly between the cheeks: a board drawn any wider sticks out past them.
+      end.computeBoundingBox()
+      end.scale(1, width / (end.boundingBox!.max.y - end.boundingBox!.min.y), 1)
       timber.push(grained(end, s * 0.31, (x, y, z) => [y, x, z]))
       const cheek = new THREE.Shape()
       const rise = foot + 0.17 * size
