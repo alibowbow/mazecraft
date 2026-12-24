@@ -143,6 +143,8 @@ interface BuildContext {
   spoutLength: number
   /** Whether the next module can take a tipping tube over it. */
   nextTakesTipper: boolean
+  /** Whether a tipping tube hangs over this one, reaching on beyond where its water lands. */
+  underTipper: boolean
 }
 
 interface Built {
@@ -195,7 +197,11 @@ function mazeModule(ctx: BuildContext): Built {
   const exitCell = module.turn === 'straight' ? cellAt(length - 1, across > 1 ? (entryC + 1 + module.seed % (across - 1)) % across : 0)
     : module.turn === 'left' ? cellAt(length - 1, across - 1) : cellAt(length - 1, 0)
   const exit = { ...exitCell, side: SIDES[e] }
-  const maze = lattice({ cols, rows, pitch, origin: originFor(cursor.landing, entry, pitch), seed: `craft-maze-${module.seed}`, entry, exits: [exit], straightness: 0.4 })
+  const plan = { cols, rows, pitch, origin: originFor(cursor.landing, entry, pitch), seed: `craft-maze-${module.seed}`, entry, exits: [exit], straightness: 0.4 }
+  let maze = lattice(plan)
+  // No wall where the tail of a tube swings: then the maze starts out straight ahead.
+  const ahead = cellAt(1, entryC)
+  if (ctx.underTipper && !maze.joins(entry, ahead)) maze = lattice({ ...plan, ahead })
   const fractions = ({ small: [0.5], medium: [0.34, 0.67], large: [0.25, 0.5, 0.75] } as const)[module.size]
   const sills = routeSills(maze, maze.routes[0], [...fractions], () => false)
   const wallHeight = 0.84, firstCrest = 0.22
@@ -250,14 +256,16 @@ function pondModule(ctx: BuildContext): Built {
   const radius = ({ small: 1.3, medium: 1.6, large: 1.9 } as const)[module.size]
   const h = cursor.heading, d = DIRS[h]
   const centre = along(cursor.landing, d, [0, 0], radius - 0.75, 0)
-  // A little beyond the middle: in a small pond a strong pour would strike it.
-  const isle = along(centre, d, [0, 0], 0.16, 0)
+  // A little beyond the middle: in a small pond a strong pour would strike it,
+  // and a tube's tail anywhere. Where that leaves no room there is none.
+  const reach = Math.max(radius - 0.59, ctx.underTipper ? 1.25 : 0), isle = along(cursor.landing, d, [0, 0], reach, 0)
+  const planted = reach + 0.34 < radius * 2 - 0.75 - 0.2 - 0.3
   const wallHeight = 0.7
   const floor = floorFor(ctx, wallHeight, 0.32, '연꽃 연못')
   const e = turnHeading(h, module.turn), dir = DIRS[e]
   const at = along(centre, dir, [0, 0], radius, 0)
   const vessel = roundBasin(name(ctx, 'pond'), centre, radius, floor, wallHeight, 0.4, {
-    islands: [circle(isle[0], isle[1], 0.34, 48)], planters: [isle],
+    islands: planted ? [circle(isle[0], isle[1], 0.34, 48)] : [], planters: planted ? [isle] : [],
     spouts: [{ at, direction: dir, width: 0.6, crest: 0.2, length: ctx.spoutLength, device: spoutDevice(module.exit) }],
   })
   return { vessels: [vessel], next: spoutExit(ctx, at, dir, 0.4, floor + 0.2, e), boxes: [boxOf(vessel.outline, 0.2)], top: floor + wallHeight }
@@ -456,9 +464,10 @@ export function compileCraft(course: CraftCourse): CraftResult {
     return { design: null, issues, stages, plan }
   }
   for (let index = 0; index < course.modules.length; index++) {
-    const module = course.modules[index], next = course.modules[index + 1]
+    const module = course.modules[index], next = course.modules[index + 1], last = course.modules[index - 1]
     const ctx: BuildContext = {
       module, index, cursor, spoutLength: Math.max(0.45, backReach(next) - 0.2), nextTakesTipper: takesTipper(next),
+      underTipper: !!last && hasSpout(last.kind) && last.exit === 'tipper',
     }
     let built: Built
     try {
@@ -576,7 +585,7 @@ export function craftTemplates(): CraftTemplate[] {
       course: { version: 1, name: '시시오도시 정원', source: 3.8, modules: [
         m('pond', { size: 'medium', exit: 'tipper' }),
         m('maze', { size: 'small', exit: 'tipper', seed: 21, turn: 'right' }),
-        m('pond', { size: 'small' }),
+        m('pond', { size: 'medium' }),
       ] },
     },
     {

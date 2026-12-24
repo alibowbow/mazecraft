@@ -5,7 +5,7 @@ import { gardenField } from './flowField'
 import { gardenLayout } from './layout'
 import { createGardenUniforms } from './materials'
 import { shoreField } from './shore'
-import { GardenSimulation, type GardenState } from './simulation'
+import { GardenSimulation, SCOOP_STATE, type GardenState } from './simulation'
 
 function garden(id: 'atelier' | 'domino') {
   const layout = gardenLayout(id), uniforms = createGardenUniforms(gardenField(layout), shoreField(layout))
@@ -13,8 +13,9 @@ function garden(id: 'atelier' | 'domino') {
   const falls = new GardenFalls(layout, uniforms)
   const show = (state: GardenState) => falls.update(state, true)
   const running = () => falls.streams.filter(stream => stream.mesh.visible)
-  const landing = () => uniforms.uImpacts.value.slice(0, uniforms.uImpactCount.value).reduce((sum, impact) => sum + impact.w, 0)
-  return { simulation, show, running, landing, falls }
+  const impacts = () => uniforms.uImpacts.value.slice(0, uniforms.uImpactCount.value)
+  const landing = () => impacts().reduce((sum, impact) => sum + impact.w, 0)
+  return { simulation, show, running, impacts, landing, falls }
 }
 
 describe('falling water', () => {
@@ -94,6 +95,27 @@ describe('falling water', () => {
       }
     }
     expect(near.filter(Boolean).length).toBeGreaterThan(2)
+    falls.dispose()
+  }, 20_000)
+
+  it('keeps splashing on the seesaw while that swings from one side to the other', () => {
+    const { simulation, show, running, impacts, falls } = garden('domino'), layout = gardenLayout('domino'), seesaw = layout.scoops.findIndex(({ kind }) => kind === 'seesaw')
+    const [x, y] = layout.edges.find(edge => edge.kind === 'chute')!.path!.slice(-1)[0], near = (at: { x: number; y: number }) => Math.hypot(at.x - x, at.y - y)
+    for (let t = 0; t < 40; t += 0.25) simulation.advance(0.25, 1)
+    show(simulation.snapshot().garden)
+    let swings = 0, side = 0
+    for (let n = 0; n < 60 * 9; n++) {
+      simulation.advance(1 / 60, 1)
+      const state = simulation.snapshot().garden, over = Math.sign(state.scoops[seesaw * SCOOP_STATE])
+      show(state)
+      const jet = running().find(({ uniforms }) => near(uniforms.uStart.value) < 1e-3)
+      if (!jet?.runs) { side = 0; continue }
+      if (side && over !== side) swings++
+      side = over
+      expect(jet.uniforms.uHeld.value, `held at ${state.time}`).toBe(1)
+      expect(Math.max(...impacts().filter(impact => near(impact) < 0.5).map(({ w }) => w)), `splash at ${state.time}`).toBeGreaterThan(0.35)
+    }
+    expect(swings).toBeGreaterThan(2)
     falls.dispose()
   }, 20_000)
 

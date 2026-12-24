@@ -537,7 +537,8 @@ function domino(): GardenDesign {
     }],
   })
   // The domino run: out of the sluice, along the hill and back, and home to the seesaw.
-  const dam: Vec2 = [1.3, 4.12], end = seesaw.z + 0.64, spill = 0.46, grade = 0.036, face = dam[0] - THIN_RIM / 2
+  // Its end hangs clear of the seesaw's cheeks as they rock.
+  const dam: Vec2 = [1.3, 4.12], end = seesaw.z + 0.7, spill = 0.46, grade = 0.036, face = dam[0] - THIN_RIM / 2
   const plan = filleted([[face - 0.4, dam[1]], [-2.85, dam[1]], [-2.85, 3.06], [2.85, 3.06], [2.85, 2.0], [0, 2.0], [0, stage[1] + 0.48]], 0.46)
   let run = 0
   const lengths = plan.map((p, i) => i ? (run += Math.hypot(p[0] - plan[i - 1][0], p[1] - plan[i - 1][1])) : 0)

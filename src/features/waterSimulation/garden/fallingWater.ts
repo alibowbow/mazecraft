@@ -296,9 +296,11 @@ export function createFallMaterial(uniforms: GardenUniforms, clock: THREE.IUnifo
         float half0 = max(fallHalf(position.x, t, 2.0), 0.0004), reach = fallReach(t);
         // Strands lean apart slowly: nothing in the air pushes them to and fro on the way down.
         float sideways = textureLod(uFoam, vec2((uFallClock - t) * 0.17 + 0.31, uSeed * 4.9 + position.x * uFallWidth * 0.6), 2.0).a - 0.5;
+        // At the lip a deep stream bends sharply: its inner face keeps outside the middle of that bend, or it would fold over.
+        float pace = length(vec2(uLaunch.x, uLaunch.y + 9.81 * t)), bend = pace * pace * pace / (9.81 * max(uLaunch.x, 0.05));
         vec3 transformed = uStart + outwards * (uLaunch.x * t + uLip.x * toLip) - vec3(0.0, 0.0, drop + uLip.y * toLip * (2.0 + toLip))
           + across * (position.x * reach * fallEdge(position.x, t) + sideways * 0.12 * min(drop, 0.8))
-          + skin * ((position.y * half0 - 0.5 * fallThick(t)) * smoothstep(-1.0, -0.3, position.z) + fallSway(position.x, t, 2.0));
+          + skin * (max((position.y * half0 - 0.5 * fallThick(t)) * smoothstep(-1.0, -0.3, position.z), -0.8 * bend) + fallSway(position.x, t, 2.0));
         vStrand = vec4(position.x, t + toLip * uLip.x / uLaunch.x, position.y, -toLip);
         vAlong = along;
         if (aStray > 0.5) {
@@ -350,8 +352,8 @@ export function createFallMaterial(uniforms: GardenUniforms, clock: THREE.IUnifo
         if (stray) { thick = vStrand.x * 0.8; cover = 1.0; }
         // It fades in over an open channel's own water.
         else cover *= mix(1.0 - smoothstep(0.1, 1.0, vStrand.w), 1.0, uStanding);
-        // At the lip a deep stream bends more sharply than its inner face can follow: only the outer one shows there.
-        if (cover < 0.01 || (vStrand.z < -0.5 && drop < 0.2)) discard;
+        // On the way up to the lip its underside lies on the bed.
+        if (cover < 0.01 || (vStrand.z < -0.5 && vStrand.w > 0.0)) discard;
         vec2 lace = vec2(vStrand.x * uFallWidth * 1.35 + uSeed, (uFallClock - t) * 2.2);
         vec4 web = textureLod(uFoam, lace, lod + 1.0);
         // The way left to what it lands on: the pool's own surface, or a vessel.
@@ -398,7 +400,7 @@ export function createFallMaterial(uniforms: GardenUniforms, clock: THREE.IUnifo
       .replace('#include <lights_physical_fragment>', SPECULAR_AA_GLSL)
       .replace('#include <transmission_fragment>', OPTICS_GLSL)
   }
-  material.customProgramCacheKey = () => 'garden-falling-water-v5'
+  material.customProgramCacheKey = () => 'garden-falling-water-v6'
   return { material, uniforms: own }
 }
 

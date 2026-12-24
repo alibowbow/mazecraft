@@ -298,6 +298,8 @@ export interface LatticeOptions {
   solids?: Cell[]
   entry: Cell
   exits: (Cell & { side: Side })[]
+  /** The neighbour that the entry must open to. */
+  ahead?: Cell
   /** Probability of continuing straight in the depth-first carve. */
   straightness?: number
   corner?: number
@@ -310,6 +312,8 @@ export interface Lattice {
   routes: Cell[][]
   center(cell: Cell): Vec2
   vertex(i: number, j: number): Vec2
+  /** Whether two neighbouring cells open to one another. */
+  joins(a: Cell, b: Cell): boolean
   /** Sill across the passage between two consecutive route cells. */
   sillBetween(a: Cell, b: Cell): Vec2[]
   spout(exit: Cell & { side: Side }): { at: Vec2; direction: Vec2 }
@@ -374,6 +378,7 @@ export function lattice(options: LatticeOptions): Lattice {
     let choice = candidates[Math.floor(random() * candidates.length)]
     const straight = candidates.filter(c => c.dir === top.dir && c.from === top.cell)
     if (straight.length && random() < straightness) choice = straight[0]
+    if (options.ahead && stack.length === 1) choice = candidates.find(c => c.to === index(options.ahead!.i, options.ahead!.j)) ?? choice
     open.add(edgeKey(choice.from, choice.to))
     markVisited(choice.to)
     stack.push({ cell: choice.to, dir: choice.dir })
@@ -497,6 +502,7 @@ function latticeOf(options: LatticeOptions, solid: Uint8Array, open: Set<string>
   const center = (cell: Cell): Vec2 => [origin[0] + (cell.i + 0.5) * pitch, origin[1] + (cell.j + 0.5) * pitch]
   return {
     walls, islands, routes, center, vertex,
+    joins: (a, b) => passable(index(a.i, a.j), index(b.i, b.j)),
     sillBetween(a, b) {
       if (a.i !== b.i) { const i = Math.max(a.i, b.i); return [vertex(i, a.j), vertex(i, a.j + 1)] }
       const j = Math.max(a.j, b.j); return [vertex(a.i, j), vertex(a.i + 1, j)]

@@ -39,6 +39,10 @@ export interface Stream {
   /** When it last began and stopped to pour (s). */
   began: number
   stopped: number
+  /** How long its middle falls (s). */
+  fall: number
+  /** How much of it strikes, or still splashes, where it lands (0–1). */
+  landed: number
 }
 
 /** Water leaving an opening; the defaults are those of an open, level lip. */
@@ -139,7 +143,7 @@ export class GardenFalls {
       mesh.renderOrder = 5
       mesh.visible = false
       this.group.add(mesh)
-      this.streams.push({ mesh, uniforms: own, runs: false, began: 0, stopped: -Infinity })
+      this.streams.push({ mesh, uniforms: own, runs: false, began: 0, stopped: -Infinity, fall: 0, landed: 0 })
     }
     const total = MAX_IMPACTS * SPRAY_PER_IMPACT
     const slots = new Float32Array(total), seeds = new Float32Array(total * 4)
@@ -162,7 +166,7 @@ export class GardenFalls {
   private pour(index: number, { x, y, z, way, out, down = 0, level, width, thickness, gather = 0.05, aeration = 0.5, strength, lip, standing = false, into, feet, held = false, cups }: Pour): Landing {
     const stream = this.streams[index], u = stream.uniforms, now = this.time, runs = strength > 0.004
     const falling = (to: number) => (Math.sqrt(down * down + 2 * G * Math.max(0, z - to)) - down) / G
-    const drop = Math.max(0, z - Math.min(level, ...feet ?? [])), seconds = falling(z - drop)
+    const drop = Math.max(0, z - Math.min(level, ...feet ?? [])), seconds = falling(z - drop), middle = falling(level)
     if (runs !== stream.runs) {
       stream.runs = runs
       if (!runs) stream.stopped = now
@@ -170,8 +174,9 @@ export class GardenFalls {
     }
     if (runs) {
       // What it fell on has moved away: from there it falls on, no faster than water does.
-      const before = u.uLaunch.value.z
-      if (!this.jumped && stream.mesh.visible && seconds > before + this.step + 0.02) stream.began = Math.max(stream.began, now - before)
+      const before = stream.fall
+      if (!this.jumped && stream.mesh.visible && middle > before + this.step + 0.02) stream.began = Math.max(stream.began, now - before)
+      stream.fall = middle
       u.uStart.value.set(x, y, z); u.uDirection.value.set(way[0], way[1])
       u.uLaunch.value.set(Math.max(0.02, out), down, seconds)
       u.uLip.value.set(lip?.[0] ?? 0, lip?.[1] ?? 0)
@@ -194,9 +199,11 @@ export class GardenFalls {
       u.uPoured.value.set(poured, ended)
       u.uTurns.value = (u.uTurns.value + this.step / time) % 1024
     }
-    const arrived = THREE.MathUtils.smoothstep(poured, seconds, seconds + 0.12) * (1 - THREE.MathUtils.smoothstep(ended, time, time + 0.2))
-    const reach = out * falling(level)
-    return { x: x + way[0] * reach, y: y + way[1] * reach, z: level, drop, strength: u.uStrength.value * arrived }
+    const arrived = THREE.MathUtils.smoothstep(poured, middle, middle + 0.12) * (1 - THREE.MathUtils.smoothstep(ended, stream.fall, stream.fall + 0.2))
+    // What has splashed up does not vanish with the next gap in the stream.
+    stream.landed = this.jumped ? arrived : Math.max(arrived, stream.landed - this.step / 0.25)
+    const reach = out * middle
+    return { x: x + way[0] * reach, y: y + way[1] * reach, z: level, drop, strength: u.uStrength.value * stream.landed }
   }
 
   /** A free fall from the open end of a channel whose water stands at `z`. */
@@ -246,7 +253,8 @@ export class GardenFalls {
       }
       return found
     }
-    const middle = meets(x, y)
+    // Right over the gap between a seesaw's two trays, whichever tray lies beside it.
+    const middle = meets(x, y) ?? meets(x - way[1] * 0.03, y + way[0] * 0.03)
     if (!middle) return { level, room: Infinity }
     // Vessels hang turned to one another: a wall meets one edge of the stream before the other.
     const feet = this.parts(Math.min(width, middle.room * 0.88) * DRAWN / 2).map(aside => aside === 0 ? middle.level : meets(x - way[1] * aside, y + way[0] * aside)?.level ?? middle.level)

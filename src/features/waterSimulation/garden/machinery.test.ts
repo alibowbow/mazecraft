@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { GARDEN_IDS, createGardenDesign } from './collection'
-import { compileCraft, craftTemplates } from './craft'
+import { compileCraft, craftTemplates, type CraftModule } from './craft'
 import { pailRim, seesawRim } from './chainDevices'
 import { GardenDevices, ScrewPocket, noriaPour, potTilt } from './devices'
 import { openDepth, openSpeed } from './falls'
@@ -9,6 +9,7 @@ import { CHANNEL_WALL } from './geometry'
 import { compileGarden, gardenLayout, type GardenLayout } from './layout'
 import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, mouthShare, tipperFrame, tipperPoint } from './mechanics'
 import { PAIL, SEESAW, Tray } from './physics/chain'
+import { regionContains } from './polygon'
 import { NORIA_POTS, PhysicsWorld, SCREW_PITCH, TICK } from './physics/world'
 import { GardenSimulation, type GardenState } from './simulation'
 
@@ -52,6 +53,26 @@ describe('tipping tubes', () => {
     expect(share(1.7, 0.14)).toBeLessThan(0.6)
     // Swung down, the tube turns its back to the water.
     for (const speed of [0.36, 0.9, 1.7]) expect(share(speed, 0.06, TIPPER_TIPPED)).toBe(0)
+  })
+
+  it('swing clear of walls and islands, whatever a crafted course puts below them', () => {
+    const module = (kind: CraftModule['kind'], more: Partial<CraftModule>): CraftModule => ({ id: kind, kind, turn: 'straight', exit: 'plain', size: 'medium', seed: 1, wheels: false, ...more })
+    const below = (['small', 'medium', 'large'] as const).flatMap(size => [
+      ...Array.from({ length: 12 }, (_, seed) => module('maze', { size, seed, turn: (['straight', 'left', 'right'] as const)[seed % 3] })),
+      ...(['pond', 'terraces', 'noria', 'screw'] as const).map(kind => module(kind, { size })),
+    ])
+    const crafted = below.flatMap(next => {
+      const { design } = compileCraft({ version: 1, name: 'tube', source: 6, modules: [module('terraces', { size: 'small', exit: 'tipper' }), next] })
+      return design ? [[`${next.kind} ${next.size} ${next.seed}`, compileGarden(design)] as const] : []
+    })
+    expect(crafted.length).toBeGreaterThan(40)
+    for (const [name, layout] of [...gardens, ...crafted]) for (const tipper of layout.tippers) {
+      const { walls, top } = layout.vessels[layout.pools[tipper.pool].vessel], [dx, dy] = tipper.direction
+      for (const angle of [TIPPER_REST, 0, TIPPER_TIPPED]) for (let s = -TIPPER_ARM; s <= TIPPER_TAIL; s += 0.058) for (const turn of [-1.2, -0.6, 0, 0.6, 1.2]) {
+        const [x, y, z] = tipperPoint(tipper, s, angle, -TIPPER_RADIUS * Math.cos(turn)), aside = TIPPER_RADIUS * Math.sin(turn)
+        if (z < top) expect(walls.some(region => regionContains(region, [x - dy * aside, y + dx * aside])), `${name}, ${s.toFixed(2)} along at ${angle}`).toBe(false)
+      }
+    }
   })
 
   it.each(gardens)('of %s keep tipping at any supply, filled only by water that is seen to fall into them', (_, layout) => {
@@ -187,6 +208,17 @@ describe('lifts', () => {
 })
 
 describe('pails and seesaw', () => {
+  it('rock clear of the end of the chute above them', () => {
+    const { scoops, edges } = gardenLayout('domino'), { size, z, at, direction: [dx, dy] } = scoops.find(({ kind }) => kind === 'seesaw')!
+    const [x, y, end] = edges.find(edge => edge.kind === 'chute')!.path!.slice(-1)[0], rim = seesawRim(size)
+    expect((x - at[0]) * dx + (y - at[1]) * dy).toBeCloseTo(0, 6)
+    for (let angle = -0.35; angle <= 0.35; angle += 0.05) for (const [along, up] of rim.flatMap(([a, b]) => [[a, b], [-a, b]])) {
+      const across = along * Math.cos(angle) + up * Math.sin(angle), high = up * Math.cos(angle) - along * Math.sin(angle)
+      // The chute's floor and the roll of its nose reach 8 cm below its bed.
+      if (Math.abs(across) < 0.3) expect(z + high).toBeLessThan(end - 0.08)
+    }
+  })
+
   it('have cheeks that hold the water standing over their lips while they pour', () => {
     const layout = gardenLayout('domino'), world = new PhysicsWorld(layout)
     const proud = layout.scoops.map((): number[] => []), trays = world.scoops.map(({ trays }) => trays.map(({ section, width }) => new Tray(section, width)))
