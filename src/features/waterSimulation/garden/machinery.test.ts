@@ -2,10 +2,12 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { GARDEN_IDS, createGardenDesign } from './collection'
 import { compileCraft, craftTemplates } from './craft'
+import { pailRim, seesawRim } from './chainDevices'
 import { GardenDevices, ScrewPocket, noriaPour, potTilt } from './devices'
 import { CHANNEL_WALL, criticalDepth } from './geometry'
 import { compileGarden, gardenLayout, type GardenLayout } from './layout'
 import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, mouthShare, tipperFrame, tipperPoint } from './mechanics'
+import { PAIL, SEESAW, Tray } from './physics/chain'
 import { NORIA_POTS, PhysicsWorld, SCREW_PITCH, TICK } from './physics/world'
 import { GardenSimulation, type GardenState } from './simulation'
 
@@ -178,5 +180,42 @@ describe('lifts', () => {
       if (pour.runs) { expect(Math.abs(along)).toBeLessThan(half); expect(pour.z).toBeGreaterThan(lift.path[0][2] + 0.1) }
     }
     devices.dispose()
+  })
+})
+
+describe('pails and seesaw', () => {
+  it('have cheeks that hold the water standing over their lips while they pour', () => {
+    const layout = gardenLayout('domino'), world = new PhysicsWorld(layout)
+    const proud = layout.scoops.map((): number[] => []), trays = world.scoops.map(({ trays }) => trays.map(({ section, width }) => new Tray(section, width)))
+    const rims = layout.scoops.map(({ kind, size }) => (kind === 'pail' ? pailRim : seesawRim)(size))
+    // They end at the lips the physics pours over.
+    layout.scoops.forEach(({ kind, size }, i) => {
+      const lip = kind === 'pail' ? PAIL[PAIL.length - 1] : SEESAW[3], [x, z] = rims[i][rims[i].length - 1]
+      expect(Math.hypot(x - lip[0] * size, z - lip[1] * size)).toBeLessThan(0.006)
+    })
+    while (world.time < 70) {
+      for (let n = 0; n < 6; n++) world.step(TICK, 1)
+      layout.scoops.forEach((_, i) => trays[i].forEach((tray, k) => {
+        const { angle, trays: held } = world.scoops[i], side = held.length === 1 ? 1 : k, sign = side ? 1 : -1, cos = Math.cos(angle), sin = Math.sin(angle)
+        tray.volume = held[k].volume; tray.turn(angle); tray.settle()
+        const head = tray.head(side)
+        if (head < 0.02) return
+        const lip = tray.lips[side * 2], run = Math.max(0, (lip - tray.span()[side]) * sign)
+        // The surface draws down from the level to two thirds of the head at the lip; back into the vessel's own frame.
+        for (let m = 0; m <= 8; m++) {
+          const x = lip - sign * run * m / 8, z = tray.lips[side * 2 + 1] + head * (2 / 3 + m / 24), along = (x * cos - z * sin) * sign, up = x * sin + z * cos
+          const next = rims[i].findIndex(([at]) => at >= along)
+          if (next < 1) continue
+          const [a, b] = [rims[i][next - 1], rims[i][next]]
+          proud[i].push(up - a[1] - (b[1] - a[1]) * (along - a[0]) / (b[0] - a[0]))
+        }
+      }))
+    }
+    for (const heights of proud) {
+      heights.sort((a, b) => a - b)
+      expect(heights.length).toBeGreaterThan(100)
+      expect(heights[Math.floor(heights.length * 0.5)]).toBeLessThan(0)
+      expect(heights[Math.floor(heights.length * 0.85)]).toBeLessThan(0.02)
+    }
   })
 })
