@@ -171,6 +171,8 @@ function islandOutline(layout: GardenLayout, slope: number): Ring {
   if (authored) return smoothRing(largest(union(polygon(smoothRing(authored, 0.12, 0.35)), ...least)), 0.12, 0.18)
   const parts = stands(layout, 1.2, slope)
   for (const plant of layout.design.plants) if (plant.kind !== 'lotus') parts.push(disc(plant.at, 0.5 + 0.35 * plant.scale))
+  // Room for the stepping stones, with what the smoothing below takes back.
+  for (const points of layout.design.landscape?.paths ?? []) parts.push(strokes([{ points }], 1))
   const raw = union(...parts)
   // Fill the bays, then shave off anything thin: one simple, soft shape.
   const coarse = polygon(...regions(raw).map(region => resampleRing(region.outer, 0.35)))

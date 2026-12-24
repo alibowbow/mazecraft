@@ -377,6 +377,8 @@
 .is-focused .ws-canvas { inset:0; }
 
 .ws-presets { grid-template-columns:repeat(6,minmax(0,1fr)); }
+/* Between a phone and a desktop six cards hold the miniatures or the names, not both. */
+@media(max-width:1100px) { .ws-preset .ws-miniature { display:none; } }
 @media(max-width:540px) {
   .ws-presets { display:flex; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; scroll-snap-type:x mandatory; }
   .water-studio .ws-preset { min-width:82px; flex:1 0 82px; scroll-snap-align:start; }

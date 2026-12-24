@@ -63,6 +63,7 @@ export class GardenSoundAnalyzer {
   private readonly tileAt: { x: number; y: number; z: number }[]
   private readonly swung: boolean[]
   private readonly gateOpen: boolean[]
+  private time = 0
 
   constructor(private readonly layout: GardenLayout) {
     this.tipped = layout.tippers.map(() => false)
@@ -77,6 +78,12 @@ export class GardenSoundAnalyzer {
 
   frame(state: GardenState, listener: Listener | null = null): SoundFrame {
     const { layout } = this
+    // Time runs backwards only when the garden is restarted: nothing has moved yet.
+    if (state.time < this.time) {
+      for (const flags of [this.tipped, this.primed, this.fallen, this.swung, this.gateOpen]) flags.fill(false)
+      this.wheelTurns.fill(NaN); this.noriaTurns.fill(NaN)
+    }
+    this.time = state.time
     let flow = state.sourceRate, power = 0, chainFlow = 0
     for (const edge of layout.edges) {
       const q = Math.abs(state.discharge[edge.index] ?? 0)

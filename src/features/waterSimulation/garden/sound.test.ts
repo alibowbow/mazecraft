@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { compileCraft, craftTemplates } from './craft'
-import { compileGarden } from './layout'
+import { compileGarden, gardenLayout } from './layout'
 import { GardenSimulation } from './simulation'
 import { GardenSoundAnalyzer, hearing } from './sound'
 
@@ -32,6 +32,18 @@ describe('garden sound', () => {
     expect(Math.abs(knocks - tips)).toBeLessThanOrEqual(1)
     expect(drips).toBeGreaterThan(5)
   }, 120_000)
+
+  it.each(['domino', 'garden'] as const)('starts the %s over in silence, whatever had moved before', id => {
+    const layout = gardenLayout(id), simulation = new GardenSimulation(layout, grid), analyzer = new GardenSoundAnalyzer(layout)
+    simulation.advance(1 / 60, 1)
+    const fresh = simulation.snapshot().garden, moved = (values: Float32Array, by: number) => values.map(value => value + by)
+    analyzer.frame({
+      ...fresh, time: 60, tipperAngles: moved(fresh.tipperAngles, -1), siphonPrimed: moved(fresh.siphonPrimed, 1), wheelAngles: moved(fresh.wheelAngles, 9),
+      noriaAngles: moved(fresh.noriaAngles, 9), gates: moved(fresh.gates, 1), tiles: moved(fresh.tiles, 1.2), scoops: moved(fresh.scoops, 1.2),
+    })
+    const { knocks, ticks, surges, chimes } = analyzer.frame(fresh)
+    expect([...knocks, ...ticks, ...surges, ...chimes]).toEqual([])
+  })
 
   it('fades with distance from the view, and quietens a wide view', () => {
     const near = { x: 0, y: 0, z: 1, span: 5 }
