@@ -351,7 +351,7 @@ const BOWL_LEVEL = 0.125
 /** Where the water wells out of the source bowl into its gutter. */
 export function sourceMouth(layout: GardenLayout): { x: number; y: number; z: number } {
   const { source } = layout, reach = BOWL_RADIUS - 0.08
-  return { x: source.tower[0] + source.direction[0] * reach, y: source.tower[1] + source.direction[1] * reach, z: source.lipZ + BOWL_LEVEL + 0.02 }
+  return { x: source.tower[0] + source.direction[0] * reach, y: source.tower[1] + source.direction[1] * reach, z: source.lipZ + BOWL_LEVEL + 0.004 }
 }
 
 function clean(geometry: THREE.BufferGeometry): THREE.BufferGeometry {

@@ -92,12 +92,13 @@ export class GardenFalls {
   constructor(private readonly layout: GardenLayout, private readonly uniforms: GardenUniforms) {
     this.group.name = 'garden-falls'
     this.lips = waterLips(layout)
-    // Two for the source, one per spout and tipper; chutes and siphons have
-    // their outfall, lifts the pour into their trough as well.
+    // Two for the source, one per spout and tipper, one more down each rain
+    // chain; chutes and siphons have their outfall, lifts the pour into their
+    // trough as well.
     const perEdge = { spout: 1, chute: 1, lift: 2, siphon: 1, sill: 0, drain: 0 }
     this.trays = layout.scoops.map(scoop => (scoop.kind === 'pail' ? pailShape : seesawShape)(scoop.size, scoop.width).trays.map(section => new Tray(section, scoop.width)))
     // A gate spills into its bucket, which leaks; a scoop may pour over either lip.
-    const count = 2 + layout.tippers.length + layout.gates.length * 2 + layout.scoops.length * 2 + layout.edges.reduce((sum, edge) => sum + perEdge[edge.kind], 0)
+    const count = 2 + layout.tippers.length + layout.gates.length * 2 + layout.scoops.length * 2 + layout.edges.reduce((sum, edge) => sum + perEdge[edge.kind] + (edge.chain ? 1 : 0), 0)
     for (let i = 0; i < count; i++) {
       const { material, uniforms: own } = createFallMaterial(uniforms)
       own.uSeed.value = i * 0.381966 % 1
@@ -214,19 +215,20 @@ export class GardenFalls {
       this.uniforms.uLips.value[i].set(lip.crest + h, h, openSpeed(q, lip.width), running(q))
     })
     let index = 0
-    // The source's jet drops from its brass mouth into the channel below it.
+    // The source bowl brims over into the gutter below its rim.
     const mouth = sourceMouth(layout), h0 = openDepth(q0, source.width)
-    const bore = Math.min(0.13, source.width * 0.34)
-    const jet = this.pour(index++, { x: mouth.x, y: mouth.y, z: mouth.z + bore * 0.4, way: source.direction, out: 0.8, level: source.lipZ + h0, width: bore, thickness: bore * 0.8, gather: 0.1, aeration: 0.4, strength: running(q0) })
-    this.land(jet.x, jet.y, jet.z, [0, 0], 0.09, jet.strength * 0.4)
+    const brim = this.pour(index++, { ...mouth, way: source.direction, out: 0.7, level: source.lipZ + h0, width: source.width * 0.97, thickness: 0.035, gather: 0, aeration: 0.2, strength: running(q0), lip: [0.06, 0] })
+    if (brim.drop > 0.03) this.land(brim.x, brim.y, brim.z, [0, 0], 0.09, brim.strength * 0.25)
     this.fall(index++, source.lip[0], source.lip[1], source.lipZ + h0, source.direction, level(source.pool), q0, source.width, 0.5)
     for (const edge of layout.edges) {
       const q = state.discharge[edge.index]
       if (edge.kind === 'spout') {
         const flow = Math.max(0, q), h = openDepth(flow, edge.width), end = edge.lipEnd!
         if (edge.chain) {
-          // Down a rain chain: a thin, aerated trickle from cup to cup.
+          // Drawn together over the lip into the ring of a rain chain, then
+          // down it: a thin, aerated trickle from cup to cup.
           const x = end[0] + edge.normal[0] * 0.05, y = end[1] + edge.normal[1] * 0.05
+          this.pour(index++, { x: end[0], y: end[1], z: edge.crest + h, way: edge.normal, out: 0.36, level: edge.crest - 0.07, width: edge.width * 0.99, thickness: h, gather: 0.08 / edge.width - 1, aeration: 0.2, strength: running(flow), lip: [0.05, 0] })
           const trickle = this.pour(index++, { x, y, z: edge.crest - 0.02, way: edge.normal, out: 0, down: 0.5, level: level(edge.b), width: 0.07, thickness: 0.03, gather: 0, aeration: 0.85, strength: running(flow) })
           this.land(x, y, trickle.z, [0, 0], 0.08, trickle.strength * 0.4)
           continue
