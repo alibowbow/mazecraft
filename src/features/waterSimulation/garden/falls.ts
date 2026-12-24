@@ -204,8 +204,11 @@ export class GardenFalls {
         const px = x + way[0] * out * t - scoop.at[0], py = y + way[1] * out * t - scoop.at[1]
         if (Math.abs(py * dx - px * dy) > scoop.width / 2) continue
         for (let k = 0; k < this.trays[i].length; k++) {
-          const top = scoop.z + this.trays[i][k].top(px * dx + py * dy)
-          if (at <= top) return { level: Math.min(top, z), room: scoop.width, into: { scoop: i, tray: k } }
+          const tray = this.trays[i][k], along = px * dx + py * dy, top = scoop.z + tray.top(along)
+          if (at > top) continue
+          // A stream has a front as well as a middle: where the wall rises ahead, that meets it first.
+          const wall = scoop.z + tray.top(along + (way[0] * dx + way[1] * dy) * 0.1)
+          return { level: Math.min(z, THREE.MathUtils.clamp(wall, top, top + 0.12)), room: scoop.width, into: { scoop: i, tray: k } }
         }
       }
     }
