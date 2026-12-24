@@ -74,6 +74,8 @@ function reachable(layout: GardenLayout, from: number, forward: boolean): Set<nu
       const [here, there] = forward ? [edge.a, edge.b] : [edge.b, edge.a]
       if (here === pool && there >= 0 && !seen.has(there)) { seen.add(there); queue.push(there) }
     }
+    // Tipping vessels hand their water on to the pools under them.
+    if (forward && layout.scoops.some(scoop => scoop.pool === pool)) for (const scoop of layout.scoops) if (!seen.has(scoop.pool)) { seen.add(scoop.pool); queue.push(scoop.pool) }
   }
   return seen
 }

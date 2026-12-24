@@ -4,6 +4,7 @@ import type { Edge, GardenLayout } from './layout'
 import { gardenField, FAR, type GardenField } from './flowField'
 import { FloaterWorld, type FloaterKind, type Rapier } from './physics/floaters'
 import { buildGardenSolids } from './geometry'
+import { gardenTerrain } from './landscape'
 import { PhysicsWorld, SOURCE_FLOW, TICK, NORIA_POTS } from './physics/world'
 import { DRY } from './physics/shallowWater'
 import { ScrewLift } from './physics/machines'
@@ -222,23 +223,25 @@ export class GardenSimulation {
   /** Let rigid bodies ride this garden's water (Rapier must be loaded). */
   enableFloaters(rapier: Rapier): void {
     if (this.floaterWorld) return
-    const solids = buildGardenSolids(this.layout)
-    this.floaterWorld = new FloaterWorld(rapier, this.layout, [solids.walls, solids.beds, solids.trim])
+    const terrain = gardenTerrain(this.layout), solids = buildGardenSolids(this.layout, terrain.height)
+    this.floaterWorld = new FloaterWorld(rapier, this.layout, [solids.walls, solids.beds, solids.trim], terrain, () => this.floaterStart())
     for (const geometry of Object.values(solids)) geometry?.dispose()
   }
 
   get floatersEnabled(): boolean { return this.floaterWorld !== null }
 
-  /** Drop a floating body into the first pool, just under the source. */
-  dropFloater(kind: FloaterKind): void {
-    const world = this.floaterWorld
-    if (!world) return
-    const { source } = this.layout
-    const level = this.world.poolLevel(source.pool)
-    const pool = this.layout.pools[source.pool]
-    const z = Math.max(Number.isFinite(level) ? level : pool.floor, pool.floor) + 0.35
-    const jitter = () => (Math.random() - 0.5) * 0.3
-    world.drop(kind, source.landing[0] + jitter(), source.landing[1] + jitter(), z)
+  dropFloater(kind: FloaterKind): void { this.floaterWorld?.drop(kind) }
+
+  /** Above the first pool, just under the source, or where a sluice shuts that pool, over the seesaw. */
+  private floaterStart(): [number, number, number] {
+    const { source, pools, scoops } = this.layout, jitter = () => (Math.random() - 0.5) * 0.3
+    const seesaw = scoops.find(scoop => scoop.kind === 'seesaw')
+    if (seesaw) {
+      const [dx, dy] = seesaw.direction, along = (Math.random() < 0.5 ? -1 : 1) * 0.3 * seesaw.size, across = jitter()
+      return [seesaw.at[0] + dx * along - dy * across, seesaw.at[1] + dy * along + dx * across, seesaw.z + seesaw.size * 0.4 + 0.35]
+    }
+    const level = this.world.poolLevel(source.pool), { floor } = pools[source.pool]
+    return [source.landing[0] + jitter(), source.landing[1] + jitter(), Math.max(Number.isFinite(level) ? level : floor, floor) + 0.35]
   }
 
   reset(): void {

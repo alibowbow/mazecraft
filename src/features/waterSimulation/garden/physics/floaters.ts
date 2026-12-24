@@ -1,7 +1,9 @@
 import type * as THREE from 'three'
 import type RAPIER_NS from '@dimforge/rapier3d-compat'
+import type { Terrain } from '../landscape'
 import type { GardenLayout } from '../layout'
 import { paddleCount, TIPPER_ARM, TIPPER_RADIUS, TIPPER_TAIL } from '../mechanics'
+import { pailShape, seesawShape } from './chain'
 import type { PhysicsWorld } from './world'
 import { DRY, RHO } from './shallowWater'
 
@@ -58,7 +60,7 @@ export function loadRapier(): Promise<Rapier> {
 /** Water at a point: surface height, depth, and current (m/s). */
 export interface WaterSample { surface: number; depth: number; vx: number; vy: number }
 
-/** Reads the water the hydraulics computed: basin grids, then channels. */
+/** Reads the water the hydraulics computed: basin grids, then channels, then tipping vessels. */
 export function waterAt(world: PhysicsWorld, x: number, y: number, z: number): WaterSample | null {
   let best: WaterSample | null = null, bestGap = Infinity
   for (const domain of world.domains) {
@@ -92,6 +94,20 @@ export function waterAt(world: PhysicsWorld, x: number, y: number, z: number): W
       best = { surface, depth, vx: tx / length * speed, vy: ty / length * speed }; bestGap = gap
     }
   }
+  // What a tipping vessel holds, stirred towards the lip it pours over.
+  for (let i = 0; i < world.scoops.length; i++) {
+    const { at, direction: [dx, dy], width, z: pivot } = world.layout.scoops[i]
+    const along = (x - at[0]) * dx + (y - at[1]) * dy, across = (y - at[1]) * dx - (x - at[0]) * dy
+    if (Math.abs(across) > width / 2) continue
+    for (const tray of world.scoops[i].trays) {
+      const surface = pivot + tray.level, depth = tray.volume > 0 ? surface - (pivot + tray.lowest()) : 0
+      if (depth <= DRY || z < surface - depth - 0.1 || z > surface + 0.4) continue
+      const [from, to] = tray.span(), gap = Math.abs(z - surface)
+      if (along < from || along > to || gap >= bestGap) continue
+      const speed = tray.pourSpeed * (tray.poured[1] > 0 ? 1 : tray.poured[0] > 0 ? -1 : 0)
+      best = { surface, depth, vx: dx * speed, vy: dy * speed }; bestGap = gap
+    }
+  }
   return best
 }
 
@@ -118,14 +134,16 @@ export class FloaterWorld {
   private readonly floaters: Floater[] = []
   private readonly tippers: Hinged[] = []
   private readonly wheels: Hinged[] = []
+  private readonly scoops: Hinged[] = []
 
-  constructor(private readonly R: Rapier, private readonly layout: GardenLayout, solids: THREE.BufferGeometry[]) {
+  constructor(private readonly R: Rapier, private readonly layout: GardenLayout, solids: THREE.BufferGeometry[], terrain: Terrain,
+    /** A spot to start from, for each toy dropped in and each that has tumbled off the island. */
+    private readonly start: () => [number, number, number]) {
     this.world = new R.World({ x: 0, y: 0, z: -G })
-    // Sand, then every ceramic surface as static triangle meshes.
+    // The island, then every ceramic surface as static triangle meshes.
     const ground = this.world.createRigidBody(R.RigidBodyDesc.fixed())
-    const { bounds } = layout
-    this.world.createCollider(R.ColliderDesc.cuboid((bounds.maxX - bounds.minX) / 2 + 20, (bounds.maxY - bounds.minY) / 2 + 20, 0.05)
-      .setTranslation((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, -0.05).setFriction(0.8).setCollisionGroups(SOLID), ground)
+    const { vertices, indices } = lawn(terrain)
+    this.world.createCollider(R.ColliderDesc.trimesh(vertices, indices).setFriction(0.9).setCollisionGroups(SOLID), ground)
     for (const geometry of solids) {
       const mesh = trimesh(geometry)
       if (mesh) this.world.createCollider(R.ColliderDesc.trimesh(mesh.vertices, mesh.indices).setFriction(0.5).setCollisionGroups(SOLID), ground)
@@ -147,6 +165,23 @@ export class FloaterWorld {
             .setTranslation(0, Math.cos(a) * wheel.radius * 0.8, Math.sin(a) * wheel.radius * 0.8).setRotation(axisAngle({ x: 1, y: 0, z: 0 }, a))
         })))
     }
+    // Tipping vessels: bent sheets between two cheeks. Local x is the axle, so
+    // a point `s` along the swing stands at −y.
+    layout.scoops.forEach((scoop, i) => {
+      const [dx, dy] = scoop.direction, half = scoop.width / 2, parts: RAPIER_NS.ColliderDesc[] = []
+      for (const section of (scoop.kind === 'pail' ? pailShape : seesawShape)(scoop.size, scoop.width).trays) {
+        for (let k = 1; k < section.length; k++) {
+          const [ax, az] = section[k - 1], [bx, bz] = section[k], length = Math.hypot(bx - ax, bz - az)
+          parts.push(R.ColliderDesc.cuboid(half, length / 2, 0.012).setTranslation(0, -(ax + bx) / 2, (az + bz) / 2)
+            .setRotation(axisAngle({ x: 1, y: 0, z: 0 }, Math.atan2(bz - az, ax - bx))))
+        }
+        for (const side of [-1, 1]) {
+          const cheek = R.ColliderDesc.convexHull(Float32Array.from(section.flatMap(([x, z]) => [side * half, -x, z, side * (half + 0.02), -x, z])))
+          if (cheek) parts.push(cheek)
+        }
+      }
+      this.scoops[i] = this.hinge([scoop.at[0], scoop.at[1], scoop.z], Math.atan2(dx, -dy), 1, parts)
+    })
   }
 
   /** A body that turns only about a level axle heading `heading` in plan. */
@@ -183,11 +218,13 @@ export class FloaterWorld {
 
   get count(): number { return this.floaters.length }
 
-  drop(kind: FloaterKind, x: number, y: number, z: number): void {
-    const R = this.R, spec = FLOATER_SPECS[kind]
+  drop(kind: FloaterKind): void {
+    const [x, y, z] = this.start(), R = this.R, spec = FLOATER_SPECS[kind]
     if (this.floaters.length >= MAX_FLOATERS) this.remove(0)
     const body = this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, y, z)
-      .setRotation(axisAngle({ x: 0, y: 0, z: 1 }, Math.random() * Math.PI * 2)).setCcdEnabled(true))
+      .setRotation(axisAngle({ x: 0, y: 0, z: 1 }, Math.random() * Math.PI * 2)).setCcdEnabled(true)
+      // Air, grass and the table bring a rolling ball to rest.
+      .setAngularDamping(0.9).setLinearDamping(0.05))
     const [a, b, c] = spec.size
     const desc = spec.shape === 'ball' ? R.ColliderDesc.ball(a) : R.ColliderDesc.cuboid(a, b, c)
     const volume = spec.shape === 'ball' ? 4 / 3 * Math.PI * a ** 3 : 8 * a * b * c
@@ -207,11 +244,16 @@ export class FloaterWorld {
     const machines: [Hinged, Machine][] = []
     this.tippers.forEach((part, i) => machines.push([part, water.tippers[i]]))
     this.wheels.forEach((part, i) => { const machine = water.bucketWheels[i] ?? water.paddleWheels[i]; if (machine) machines.push([part, machine]) })
+    this.scoops.forEach((part, i) => machines.push([part, water.scoops[i]]))
     for (const [part, machine] of machines) this.drive(part, machine, dt)
     for (let k = this.floaters.length - 1; k >= 0; k--) {
       const { body, volume, radius, kind } = this.floaters[k]
       const p = body.translation()
-      if (p.z < -3 || !Number.isFinite(p.z)) { this.remove(k); continue }
+      if (!(p.z > -0.4)) {
+        const [x, y, z] = this.start(), still = { x: 0, y: 0, z: 0 }
+        body.setTranslation({ x, y, z }, true); body.setLinvel(still, true); body.setAngvel(still, true)
+        continue
+      }
       body.resetForces(true); body.resetTorques(true)
       const sample = waterAt(water, p.x, p.y, p.z)
       if (!sample || sample.depth <= DRY * 5) continue
@@ -275,6 +317,20 @@ function multiply(a: Q, b: Q): Q {
     y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
     z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
   }
+}
+
+/** The island's ground as triangles; there is none beyond its edge. */
+function lawn({ grid, heights, inland }: Terrain): { vertices: Float32Array; indices: Uint32Array } {
+  const step = Math.max(1, Math.round(0.24 / grid.cell)), nx = Math.floor((grid.width - 1) / step) + 1, ny = Math.floor((grid.height - 1) / step) + 1
+  const vertices = new Float32Array(nx * ny * 3), indices: number[] = []
+  const cell = (i: number, j: number) => j * step * grid.width + i * step
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    vertices.set([grid.x0 + i * step * grid.cell, grid.y0 + j * step * grid.cell, heights[cell(i, j)]], (j * nx + i) * 3)
+    if (!i || !j || Math.min(inland[cell(i, j)], inland[cell(i - 1, j)], inland[cell(i, j - 1)], inland[cell(i - 1, j - 1)]) < 0) continue
+    const d = j * nx + i, c = d - 1, b = d - nx, a = b - 1
+    indices.push(a, b, d, a, d, c)
+  }
+  return { vertices, indices: Uint32Array.from(indices) }
 }
 
 function trimesh(geometry: THREE.BufferGeometry): { vertices: Float32Array; indices: Uint32Array } | null {

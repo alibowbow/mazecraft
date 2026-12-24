@@ -67,4 +67,37 @@ describe('floating bodies (Rapier)', () => {
     }
     simulation.dispose()
   }, 120_000)
+
+  it('ride the seesaw and the pails down to the water, whichever way they are thrown', async () => {
+    const layout = compileGarden(createGardenDesign('domino'))
+    const simulation = new GardenSimulation(layout, grid), { bounds, scoops } = layout
+    const stage = scoops.find(scoop => scoop.kind === 'seesaw')!, brim = layout.pools[stage.pool].brim
+    for (let t = 0; t < 30; t += 0.25) simulation.advance(0.25, 1)
+    simulation.enableFloaters(rapier)
+    for (const kind of FLOATER_KINDS) simulation.dropFloater(kind)
+    let before = simulation.snapshot().garden.floaters.slice(), fastest = 0
+    for (let t = 0; t < 45; t += 0.1) {
+      simulation.advance(0.1, 1)
+      const now = simulation.snapshot().garden.floaters.slice()
+      expect(now.length).toBe(before.length)
+      for (let k = 0; k < now.length; k += 8) {
+        const moved = Math.hypot(now[k] - before[k], now[k + 1] - before[k + 1], now[k + 2] - before[k + 2])
+        // One that rolled off the island is set back on the seesaw at once.
+        if (moved < 2) fastest = Math.max(fastest, moved / 0.1)
+        expect(now[k + 2]).toBeGreaterThan(-0.6)
+      }
+      before = now
+      if (Math.round(t * 10) % 50 === 0) await new Promise(resolve => setTimeout(resolve))
+    }
+    // Falling from the seesaw to the court is about 6 m/s.
+    expect(fastest).toBeLessThan(6.5)
+    let down = 0
+    for (let k = 0; k < before.length; k += 8) {
+      expect(before[k]).toBeGreaterThan(bounds.minX - 1); expect(before[k]).toBeLessThan(bounds.maxX + 1)
+      expect(before[k + 1]).toBeGreaterThan(bounds.minY - 1); expect(before[k + 1]).toBeLessThan(bounds.maxY + 1)
+      if (before[k + 2] < brim) down++
+    }
+    expect(down).toBeGreaterThanOrEqual(2)
+    simulation.dispose()
+  }, 120_000)
 })

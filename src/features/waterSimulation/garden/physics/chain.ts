@@ -103,6 +103,9 @@ export class Tray {
     return wet
   }
 
+  /** Lowest point of the vessel as it hangs now. */
+  lowest(): number { let low = Infinity; for (const z of this.zs) low = Math.min(low, z); return low }
+
   /** Head of the water over a lip (0 the first, 1 the last). */
   head(side: number): number { return this.volume > 0 ? Math.max(0, this.level - this.lips[side * 2 + 1]) : 0 }
 
