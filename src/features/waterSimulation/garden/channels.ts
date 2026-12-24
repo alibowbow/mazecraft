@@ -3,6 +3,7 @@ import type { GardenLayout } from './layout'
 import { PROFILE_SAMPLES, transportEdges, type GardenState } from './simulation'
 import { resample, tangents } from './geometry'
 import { createChannelWaterMaterial, type GardenUniforms } from './materials'
+import { RIBBON_LAP } from './surfaceMesh'
 
 /** Water inside every chute and noria trough, fed by the transit lines. */
 export class GardenChannels {
@@ -24,6 +25,8 @@ export class GardenChannels {
     edges.forEach((edge, row) => {
       const width = (edge.kind === 'lift' ? layout.lifts[edge.lift!].width * 0.9 : edge.width) + 0.02
       const points = resample(edge.path!, 0.08)
+      // A chute takes over square to the mouth, from under the end of its pool's own strip of water.
+      if (edge.kind === 'chute') points.unshift([points[0][0] - edge.normal[0] * RIBBON_LAP, points[0][1] - edge.normal[1] * RIBBON_LAP, points[0][2] - 0.01])
       const t = tangents(points)
       let length = 0
       const walked = points.map((p, i) => (length += i ? Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1], p[2] - points[i - 1][2]) : 0))

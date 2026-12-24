@@ -43,13 +43,13 @@ function mitres(ring: Ring): Vec2[] {
   })
 }
 
-/** Raise a region to a solid whose section follows `profile`, closed on top. */
-function castSolid(region: Region, profile: WallProfile, floor = UNSCALED): THREE.BufferGeometry {
+/** Raise a region to a solid whose section follows `profile`, closed on top; `foot` may end it higher at some points. */
+function castSolid(region: Region, profile: WallProfile, floor = UNSCALED, foot?: (at: Vec2) => number): THREE.BufferGeometry {
   const positions: number[] = [], index: number[] = []
   const crowns: THREE.Vector2[][] = [], crownIds: number[] = []
   for (const ring of [region.outer, ...region.holes]) {
     const n = ring.length, m = mitres(ring), base = positions.length / 3
-    for (const [out, z] of profile) ring.forEach(([x, y], i) => positions.push(x + m[i][0] * out, y + m[i][1] * out, z))
+    profile.forEach(([out, z], row) => ring.forEach(([x, y], i) => positions.push(x + m[i][0] * out, y + m[i][1] * out, row || !foot ? z : foot([x, y]))))
     for (let row = 0; row + 1 < profile.length; row++) for (let i = 0; i < n; i++) {
       const a = base + row * n + i, b = base + row * n + (i + 1) % n
       index.push(a, b, a + n, b, b + n, a + n)
@@ -455,15 +455,24 @@ export function buildGardenSolids(layout: GardenLayout, ground: (x: number, y: n
   const soil: THREE.BufferGeometry[] = []
   for (const vessel of layout.vessels) {
     const { spec } = vessel
-    // Rim, maze walls and islands: one continuous cast from the ground up.
-    for (const region of vessel.walls) walls.push(castSolid(region, wallProfile(FOOTING, vessel.top), spec.floor))
+    // Rim, maze walls and islands: one continuous cast. Only the rim's outer
+    // face goes down to the ground, all behind it ends just under the beds:
+    // spouts face the opening view, and their jambs, buried but seen exactly
+    // edge-on, drew hairlines across whatever stands before them.
+    const outline = polygon(spec.outline), behind = regions(offset(outline, spec.rimWidth / 2 - 0.038))
+    const foot = (at: Vec2) => behind.some(region => regionContains(region, at)) ? vessel.baseFloor - 0.1 : FOOTING
+    for (const region of vessel.walls) walls.push(castSolid(region, wallProfile(FOOTING, vessel.top), spec.floor, foot))
     // The rim is open where the water leaves; a recessed panel closes it
     // below the gutter.
     for (const opening of [...spec.spouts, ...(spec.chutes ?? [])]) {
       const l = Math.hypot(...opening.direction) || 1, u: Vec2 = [opening.direction[0] / l, opening.direction[1] / l], v: Vec2 = [-u[1], u[0]]
-      const wide = opening.width / 2 + 0.05, recess = spec.rimWidth / 2 - 0.018
-      const corner = (a: number, b: number): Vec2 => [opening.at[0] + u[0] * a * spec.rimWidth + v[0] * b * wide, opening.at[1] + u[1] * a * spec.rimWidth + v[1] * b * wide]
-      const gap = polygon([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]), outline = polygon(spec.outline)
+      const recess = spec.rimWidth / 2 - 0.018
+      // Its sides, hidden in the rim, close in towards the back: not in line with the view either.
+      const corner = (a: number, b: number): Vec2 => {
+        const side = b * (opening.width / 2 + 0.03 + 0.04 * a)
+        return [opening.at[0] + u[0] * a * spec.rimWidth + v[0] * side, opening.at[1] + u[1] * a * spec.rimWidth + v[1] * side]
+      }
+      const gap = polygon([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)])
       for (const region of regions(difference(intersection(gap, offset(outline, recess)), offset(outline, -recess)))) {
         walls.push(castSolid(region, panelProfile(FOOTING, spec.floor + opening.crest - 0.02)))
       }

@@ -1,11 +1,16 @@
 import type { BufferGeometry } from 'three'
 import { describe, expect, it } from 'vitest'
 import { compileCraft, craftTemplates } from './craft'
+import { GardenChannels } from './channels'
 import { createGardenDesign, GARDEN_IDS } from './collection'
+import { gardenField } from './flowField'
+import { buildGardenSolids } from './geometry'
 import { compileGarden, type GardenLayout } from './layout'
+import { createGardenUniforms } from './materials'
 import { surfacePlan } from './physics/surface'
 import { NO_LINE, poolWaterlines, sampleShore, shoreField, SHORE_REACH, shoreVessel } from './shore'
-import { buildBedSurface, buildWaterSurface, MAX_LIPS, WATER_TUCK, waterLips } from './surfaceMesh'
+import { transportEdges } from './simulation'
+import { buildBedSurface, buildWaterSurface, MAX_LIPS, RIBBON_LAP, WATER_TUCK, waterLips } from './surfaceMesh'
 
 const layouts: [string, () => GardenLayout][] = [
   ...GARDEN_IDS.map(id => [id, () => compileGarden(createGardenDesign(id))] as [string, () => GardenLayout]),
@@ -83,6 +88,45 @@ describe('garden shoreline and water surface', () => {
     }
     geometry.dispose()
   }, 30_000)
+
+  it.each(layouts)('carries the water of %s from its pools into its chutes without a wedge', (_, compile) => {
+    const layout = compile(), channels = new GardenChannels(layout, createGardenUniforms(gardenField(layout), shoreField(layout)))
+    const position = channels.mesh.geometry.getAttribute('position'), rows = channels.mesh.geometry.getAttribute('aRow'), sides = channels.mesh.geometry.getAttribute('aSide')
+    const edges = transportEdges(layout)
+    edges.forEach((edge, row) => {
+      if (edge.kind !== 'chute') return
+      const own = Array.from({ length: position.count }, (_, v) => v).filter(v => Math.floor(rows.getX(v) * edges.length) === row)
+      const across = own.findIndex((v, i) => i > 0 && sides.getX(v) === -1)
+      const ahead = (v: number) => (position.getX(v) - edge.lipEnd![0]) * edge.normal[0] + (position.getY(v) - edge.lipEnd![1]) * edge.normal[1]
+      // It starts square to the mouth, under the end of the pool's strip, and turns away from there.
+      for (const v of own.slice(0, across)) expect(ahead(v), `chute ${edge.index}`).toBeCloseTo(-RIBBON_LAP, 5)
+      for (const v of own.slice(across, across * 2)) expect(Math.abs(ahead(v)), `chute ${edge.index}`).toBeLessThan(RIBBON_LAP)
+      // No bend near the mouth is so tight that the water folds over its inner bank.
+      for (let i = across; i < across * 8; i++) {
+        const a = own[i], b = own[i + across], middle = own[Math.floor(i / across) * across + (across - 1) / 2], next = own[(Math.floor(i / across) + 1) * across + (across - 1) / 2]
+        const run = (position.getX(b) - position.getX(a)) * (position.getX(next) - position.getX(middle)) + (position.getY(b) - position.getY(a)) * (position.getY(next) - position.getY(middle))
+        expect(run, `chute ${edge.index}, section ${Math.floor(i / across)}`).toBeGreaterThan(0)
+      }
+    })
+    channels.dispose()
+  })
+
+  it.each(layouts)('buries no upright face of %s in line with a spout', (_, compile) => {
+    const layout = compile(), solids = buildGardenSolids(layout), position = solids.walls.getAttribute('position')
+    for (const vessel of layout.vessels) for (const { at, direction, width } of [...vessel.spec.spouts, ...(vessel.spec.chutes ?? [])]) {
+      const l = Math.hypot(...direction), ux = direction[0] / l, uy = direction[1] / l
+      let buried = 0
+      eachTriangle(solids.walls, corners => {
+        const along = corners.map(v => (position.getX(v) - at[0]) * ux + (position.getY(v) - at[1]) * uy)
+        const aside = corners.map(v => (position.getY(v) - at[1]) * ux - (position.getX(v) - at[0]) * uy)
+        if (along.some(a => Math.abs(a) > vessel.spec.rimWidth) || aside.some(a => Math.abs(a) > width / 2 + 0.1)) return
+        const deep = Math.max(...along) - Math.min(...along), skew = Math.max(...aside) - Math.min(...aside)
+        if (Math.min(...corners.map(v => position.getZ(v))) < vessel.baseFloor - 0.2 && deep > 0.06 && skew < deep * 0.05) buried++
+      })
+      expect(buried, `${vessel.spec.name} at ${at}`).toBe(0)
+    }
+    for (const geometry of Object.values(solids)) geometry?.dispose()
+  })
 
   it('keeps the waterline band off outer faces and out of the spouts', () => {
     const layout = compileGarden(createGardenDesign('cascade')), shore = shoreField(layout)

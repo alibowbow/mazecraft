@@ -1,6 +1,6 @@
 import { difference, offset, polygon, regionArea, regions, soften, strokes, union, type Polyline, type Ring, type Vec2 } from './polygon'
 import {
-  arc, circle, filleted, latticeRim, meander, NORIA_CLEARANCE, NORIA_TROUGH_DROP, roundBasin, roundedRect, SOURCE_THROW, source,
+  arc, circle, elbow, filleted, latticeRim, meander, NORIA_CLEARANCE, NORIA_TROUGH_DROP, roundBasin, roundedRect, SOURCE_THROW, source, windOut,
   type Cell, type GardenDesign, type GardenId, type LandscapeSpec, type ScoopSpec, type SillSpec, type Vec3, type VesselSpec,
 } from './designs'
 
@@ -201,11 +201,8 @@ function atelier(): GardenDesign {
   // The head tank feeds a spiral that winds once and a quarter round its
   // tower and leaves along the front lawn, on its own tangent.
   const cup = 0.62, cupFloor = troughZ - 0.88, top = cupFloor + 0.1, low = 0.72, turnRadius = 1.15
-  const start = Math.PI, sweep = TAU * 1.25
-  const spiral = Array.from({ length: 90 }, (_, k) => {
-    const t = k / 89, a = start + sweep * t, ease = Math.min(1, t * 5), r = cup + 0.13 + (turnRadius - cup - 0.13) * ease * (2 - ease)
-    return polar(tower, r, a)
-  })
+  const start = Math.PI, { bend, join } = windOut(tower, cup + 0.13, turnRadius, start, 1)
+  const spiral = [...bend, ...arc(tower[0], tower[1], turnRadius, join, start + TAU * 1.25, 0.1).slice(1)]
   const pond: Vec2 = [tower[0] + 2.84, tower[1] - turnRadius + 0.1]
   const chute = falling([...spiral, [tower[0] + 0.7, tower[1] - turnRadius], [tower[0] + 1.42, tower[1] - turnRadius]], top, low)
   const tank = roundBasin('head-tank', tower, cup, cupFloor, 0.6, 0.24, {
@@ -317,7 +314,8 @@ function split(): GardenDesign {
     const at = rimPoint(topRim, [side * 0.78, 4.55], [0, -1])
     // Out of the basin, in a wide bow, onto the outer side of the spiral.
     const centre: Vec2 = [3.05, 1.05], radius = 1.08
-    const lead = spline([[0.78, at[1] - 0.2], [0.95, at[1] - 0.62], [1.75, 2.42], [centre[0] - 0.25, centre[1] + radius + 0.02], [centre[0], centre[1] + radius]] as Vec2[])
+    const swing: Vec2 = [1.75, 2.42], out = elbow([0.78, at[1] - 0.2], [0, -1], swing, 0.48)
+    const lead = [...out.slice(0, -1), ...spline([out[out.length - 1], swing, [centre[0] - 0.25, centre[1] + radius + 0.02], [centre[0], centre[1] + radius]] as Vec2[])]
     const turns = Array.from({ length: 100 }, (_, k) => polar(centre, radius, Math.PI / 2 - TAU * 1.25 * (k + 1) / 100))
     const plan = [...lead, ...turns, [centre[0] + radius, centre[1] - 0.6], [centre[0] + radius, centre[1] - 1.25]] as Vec2[]
     return { at, direction: [0, -1] as Vec2, width: 0.5, crest: 0.1, path: falling(mirror(plan, side), topFloor + 0.1, 1.72) }

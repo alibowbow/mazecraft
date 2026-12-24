@@ -1,6 +1,6 @@
 import {
-  along, circle, filleted, helix, lattice, latticeRim, NORIA_CLEARANCE, NORIA_TROUGH_DROP, originFor, RIM, roundBasin, roundedRect,
-  routeSills, source, withCompanions, type Cell, type GardenDesign, type PlantKind, type Side, type SpoutDevice, type Vec3, type VesselSpec,
+  along, circle, elbow, filleted, helix, lattice, latticeRim, NORIA_CLEARANCE, NORIA_TROUGH_DROP, originFor, RIM, roundBasin, roundedRect,
+  routeSills, source, windOut, withCompanions, type Cell, type GardenDesign, type PlantKind, type Side, type SpoutDevice, type Vec3, type VesselSpec,
 } from './designs'
 import { tipperFrame, tipperLanding } from './mechanics'
 import type { Vec2 } from './polygon'
@@ -349,9 +349,10 @@ function spiralModule(ctx: BuildContext): Built {
   if (Math.abs(sweep) < Math.PI * 2 * turns - 1e-6) sweep += Math.PI * 2 * winding * Math.ceil(turns - Math.abs(sweep) / (Math.PI * 2))
   const cup = chuteCup(ctx, cupRadius, a0)
   const low = cup.crestZ - 0.24 * Math.abs(sweep) / (Math.PI * 2) - 0.1
-  const spiral = helix(cursor.landing, helixRadius, a0, sweep, cup.crestZ - 0.02, low + 0.04)
+  const { bend, join } = windOut(cursor.landing, cupRadius + 0.12, helixRadius, a0, winding)
+  const spiral = helix(cursor.landing, helixRadius, join, a0 + sweep - join, cup.crestZ - 0.02, low + 0.04)
   const end: Vec3 = [...along(cursor.landing, DIRS[e], [0, 0], helixRadius + 1.1, 0), low]
-  const path: Vec3[] = [[...cup.out(cupRadius + 0.12), cup.crestZ], [...cup.out(helixRadius), cup.crestZ - 0.01], ...spiral.slice(1), end]
+  const path: Vec3[] = [...bend.map(([x, y], k): Vec3 => [x, y, cup.crestZ - 0.02 * k / (bend.length - 1)]), ...spiral.slice(1), end]
   const [cx, cy] = cursor.landing
   return {
     vessels: [cup.vessel(path)], next: chuteExit(end, e), top: cup.top,
@@ -359,10 +360,9 @@ function spiralModule(ctx: BuildContext): Built {
   }
 }
 
-function polylineChute(ctx: BuildContext, plan: Vec2[], dropPerMetre: number, extraDrop: number, heading: number, cupRadius: number): Built {
+function polylineChute(ctx: BuildContext, smooth: Vec2[], dropPerMetre: number, extraDrop: number, heading: number, cupRadius: number): Built {
   const { cursor } = ctx
   const cup = chuteCup(ctx, cupRadius, angleOf(DIRS[cursor.heading]))
-  const smooth = filleted(plan, 0.35)
   let length = 0
   const lengths = smooth.map((p, k) => (length += k ? Math.hypot(p[0] - smooth[k - 1][0], p[1] - smooth[k - 1][1]) : 0))
   const low = cup.crestZ - dropPerMetre * length - extraDrop
@@ -379,13 +379,14 @@ function zigzagModule(ctx: BuildContext): Built {
   const legs = ({ small: 3, medium: 4, large: 5 } as const)[module.size]
   const h = cursor.heading, d = DIRS[h], l = DIRS[(h + 1) % 4], e = turnHeading(h, module.turn)
   const map = (a: number, c: number): Vec2 => along(cursor.landing, d, l, a, c)
-  const plan: Vec2[] = [map(0.67, 0)]
+  // Out of the cup straight ahead, then from side to side.
+  const bend = elbow(map(0.67, 0), d, map(1.52, 0.95), 0.3), plan: Vec2[] = [bend[bend.length - 1]]
   let a = 0.67
   for (let k = 0; k < legs; k++) { a += 0.85; plan.push(map(a, (k % 2 === 0 ? 1 : -1) * 0.95)) }
   a += 0.5
   if (module.turn === 'straight') plan.push(map(a, 0), map(a + 0.8, 0))
   else { const side = module.turn === 'left' ? 1 : -1; plan.push(map(a, 0), map(a, side * 1.3)) }
-  return polylineChute(ctx, plan, 0.035, 0.12, e, 0.55)
+  return polylineChute(ctx, [...bend.slice(0, -1), ...filleted(plan, 0.35)], 0.035, 0.12, e, 0.55)
 }
 
 function aqueductModule(ctx: BuildContext): Built {
@@ -396,7 +397,7 @@ function aqueductModule(ctx: BuildContext): Built {
   const plan: Vec2[] = [map(0.67, 0), map(0.67 + span, 0)]
   if (module.turn !== 'straight') plan.push(map(0.67 + span, (module.turn === 'left' ? 1 : -1) * 1.4))
   else plan.push(map(0.67 + span + 0.6, 0))
-  return polylineChute(ctx, plan, 0.015, 0.05, e, 0.55)
+  return polylineChute(ctx, filleted(plan, 0.35), 0.015, 0.05, e, 0.55)
 }
 
 function siphonModule(ctx: BuildContext): Built {

@@ -39,7 +39,8 @@ export type Vec3 = readonly [number, number, number]
 /**
  * A long open channel — aqueduct, slide or spiral — fed over a crest in the
  * rim like a spout. Its bed follows `path` (world x, y, z) from the rim's
- * outer face; water travels it at channel speed and pours off its end.
+ * outer face, which it leaves square to the opening; water travels it at
+ * channel speed and pours off its end.
  */
 export interface ChuteSpec {
   at: Vec2
@@ -215,6 +216,23 @@ export function arc(cx: number, cy: number, radius: number, from: number, to: nu
     const a = from + (to - from) * i / count
     return [cx + Math.cos(a) * radius, cy + Math.sin(a) * radius] as Vec2
   })
+}
+
+/** A bend that leaves `from` along `heading` and ends pointing straight at `to`. */
+export function elbow(from: Vec2, heading: Vec2, to: Vec2, radius: number): Vec2[] {
+  const side = Math.sign(heading[0] * (to[1] - from[1]) - heading[1] * (to[0] - from[0]))
+  const cx = from[0] - heading[1] * side * radius, cy = from[1] + heading[0] * side * radius, dx = to[0] - cx, dy = to[1] - cy
+  const start = Math.atan2(from[1] - cy, from[0] - cx), end = Math.atan2(dy, dx) - side * Math.acos(radius / Math.hypot(dx, dy))
+  return arc(cx, cy, radius, start, start + side * (((end - start) * side % TAU + TAU) % TAU))
+}
+
+/**
+ * The first bend of a spiral around `centre`: square out of a mouth at angle
+ * `a0`, and onto the circle of `radius` at angle `join`, where the two touch.
+ */
+export function windOut([x, y]: Vec2, mouth: number, radius: number, a0: number, winding: number): { bend: Vec2[]; join: number } {
+  const r = (radius ** 2 - mouth ** 2) / (2 * radius), join = a0 + winding * Math.atan2(r, mouth), side = a0 + winding * TAU / 4
+  return { bend: arc(x + Math.cos(a0) * mouth + Math.cos(side) * r, y + Math.sin(a0) * mouth + Math.sin(side) * r, r, a0 - winding * TAU / 4, join), join }
 }
 
 /** Replace each corner of an open polyline with a circular fillet. */
