@@ -4,7 +4,8 @@ import { GARDEN_IDS, createGardenDesign } from './collection'
 import { compileCraft, craftTemplates } from './craft'
 import { pailRim, seesawRim } from './chainDevices'
 import { GardenDevices, ScrewPocket, noriaPour, potTilt } from './devices'
-import { CHANNEL_WALL, criticalDepth } from './geometry'
+import { openDepth, openSpeed } from './falls'
+import { CHANNEL_WALL } from './geometry'
 import { compileGarden, gardenLayout, type GardenLayout } from './layout'
 import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, mouthShare, tipperFrame, tipperPoint } from './mechanics'
 import { PAIL, SEESAW, Tray } from './physics/chain'
@@ -12,9 +13,6 @@ import { NORIA_POTS, PhysicsWorld, SCREW_PITCH, TICK } from './physics/world'
 import { GardenSimulation, type GardenState } from './simulation'
 
 const G = 9.81
-// Depth and speed of the water over an open lip, as the falls draw it (falls.ts).
-const openDepth = (q: number, width: number) => Math.min(0.13, criticalDepth(q, width))
-const openSpeed = (q: number, width: number) => Math.min(2.2, Math.max(0.25, q / (width * Math.max(0.01, openDepth(q, width)))))
 
 /** Where the middle of the water off a tube's spout first touches the tube as it hangs now, or the pool's level where it misses it. */
 function footOf(layout: GardenLayout, index: number, angle: number, q: number, level: number): number {

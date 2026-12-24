@@ -694,7 +694,8 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
       .replace('#include <begin_vertex>', `
         // Waves ride on the water, never deeper than it is.
         vec3 transformed = vec3(position.xy, poolLevel + waveHeight * smoothstep(0.0, 0.03, depth));
-        vWater = vec4(depth, flow, clamp(churn, 0.0, 1.0));
+        // The source's bowl is tinted by its dish as well, not by the thin flow over it alone.
+        vWater = vec4(depth + (onRibbon ? max(-aRibbon.x, 0.0) * 0.45 : 0.0), flow, clamp(churn, 0.0, 1.0));
         vBank = vec3(bank, 0.0);`)
     shader.fragmentShader = applyWaterSurface(shader.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -743,7 +744,7 @@ export function createWaterMaterial(uniforms: GardenUniforms): THREE.MeshPhysica
         waterFoam = max(waterFoam, smoothstep(0.3, 0.85, struck * (0.55 + 0.9 * froth)) * waterFilm);
         waterSlope += ringSlope;`))
   }
-  material.customProgramCacheKey = () => 'garden-water-v18'
+  material.customProgramCacheKey = () => 'garden-water-v19'
   return material
 }
 

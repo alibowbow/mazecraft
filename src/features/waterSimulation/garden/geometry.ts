@@ -425,12 +425,6 @@ export function mouthAt({ half }: SourcePlan, radius: number, side: number, tuck
   return [along, side * (half(along) + tuck)]
 }
 
-/** Where the bowl's water passes into its gutter: over a sunken sill, on one level with it. */
-export function sourceMouth(layout: GardenLayout): { x: number; y: number; z: number } {
-  const { source } = layout
-  return { x: source.tower[0] + source.direction[0] * BOWL_RADIUS, y: source.tower[1] + source.direction[1] * BOWL_RADIUS, z: source.lipZ }
-}
-
 /** The coping of the source bowl: a full rim round the back that sinks and thins into the gutter's cheeks. */
 function sourceCoping({ coping }: SourcePlan, width: number, place: (along: number, side: number, z: number) => Vec3): THREE.BufferGeometry {
   const rim = smoothProfile([[0.413, -SILL_DEPTH], [0.426, 0.02], [0.43, 0.1], [0.428, 0.148], [0.413, 0.172], [0.394, 0.176], [0.376, 0.164], [0.368, 0.13], [0.362, 0.04], [0.35, -SILL_DEPTH]], 36)
@@ -660,7 +654,7 @@ export function buildGardenSolids(layout: GardenLayout, ground: (x: number, y: n
       // Its bed eases up from the pool's floor, starting a hair below it.
       const sill = THREE.MathUtils.clamp(edge.crest - layout.pools[edge.a].floor + 0.003, 0.012, 0.045)
       trim.push(channel(run, half, { embedded: rim + 0.01, sill }))
-    } else if (edge.kind === 'lift') trim.push(channel(resample(edge.path!, 0.1), half, { closed: true }))
+    } else if (edge.kind === 'lift') trim.push(channel(resample(edge.path!, 0.1), half, { closed: layout.lifts[edge.lift!].kind !== 'screw' }))
   }
   trim.push(...channelSupports(layout, ground))
   // Siphons: a turned ceramic bell over the intake and a brass pipe with

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { GardenLayout, Tipper, Wheel } from './layout'
 import type { GardenState } from './simulation'
-import { criticalDepth, sourceMouth } from './geometry'
+import { criticalDepth } from './geometry'
 import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_TAIL, tipperPoint } from './mechanics'
 import { CHAIN_NOTCH, noriaPour } from './devices'
 import { GATE_STATE, PROFILE_SAMPLES, SCOOP_STATE, transportEdges } from './simulation'
@@ -124,13 +124,13 @@ export class GardenFalls {
     this.lips = waterLips(layout)
     this.shed = layout.tippers.map(() => 0)
     this.wheels = layout.wheels.filter(wheel => wheel.overshot)
-    // Two for the source, one per spout and tipper, one more down each rain
+    // One for the source, one per spout and tipper, one more down each rain
     // chain; chutes and siphons have their outfall, lifts the pour into their
     // trough as well.
     const perEdge = { spout: 1, chute: 1, lift: 2, siphon: 1, sill: 0, drain: 0 }
     this.trays = layout.scoops.map(scoop => (scoop.kind === 'pail' ? pailShape : seesawShape)(scoop.size, scoop.width).trays.map(section => new Tray(section, scoop.width)))
     // A gate spills into its bucket, which leaks; a scoop may pour over either lip.
-    const count = 2 + layout.tippers.length + layout.gates.length * 2 + layout.scoops.length * 2 + this.wheels.length + layout.edges.reduce((sum, edge) => sum + perEdge[edge.kind] + (edge.chain ? 1 : 0), 0)
+    const count = 1 + layout.tippers.length + layout.gates.length * 2 + layout.scoops.length * 2 + this.wheels.length + layout.edges.reduce((sum, edge) => sum + perEdge[edge.kind] + (edge.chain ? 1 : 0), 0)
     for (let i = 0; i < count; i++) {
       const { material, uniforms: own } = createFallMaterial(uniforms, this.clock)
       own.uSeed.value = i * 0.381966 % 1
@@ -323,11 +323,7 @@ export class GardenFalls {
       this.uniforms.uLips.value[i].set(lip.crest + h, h, openSpeed(q, lip.width), running(q))
     })
     let index = 0
-    // The source bowl brims over into the gutter below its rim.
-    const mouth = sourceMouth(layout), h0 = openDepth(q0, source.width)
-    const brim = this.pour(index++, { ...mouth, way: source.direction, out: 0.7, level: source.lipZ + h0, width: source.width * 0.97, thickness: 0.035, gather: 0, aeration: 0.2, strength: running(q0), lip: [0.06, 0] })
-    if (brim.drop > 0.03) this.land(brim.x, brim.y, brim.z, [0, 0], 0.09, brim.strength * 0.25)
-    this.fall(index++, source.lip[0], source.lip[1], source.lipZ + h0, source.direction, level(source.pool), q0, source.width, 0.5)
+    this.fall(index++, source.lip[0], source.lip[1], source.lipZ + openDepth(q0, source.width), source.direction, level(source.pool), q0, source.width, 0.5)
     for (const edge of layout.edges) {
       const q = state.discharge[edge.index]
       if (edge.kind === 'spout') {
@@ -412,9 +408,9 @@ export class GardenFalls {
         // Pots turning over the top of the wheel pour straight down into the
         // trough that runs beneath their path.
         const lift = layout.lifts[edge.lift!], load = Math.max(0, state.liftLoads[edge.lift!])
-        const pour = noriaPour(lift)
+        const pour = noriaPour(lift, state.noriaAngles[edge.lift!])
         const back: [number, number] = [-lift.direction[0], -lift.direction[1]]
-        const at = this.pour(index++, { x: pour.x, y: pour.y, z: pour.z, way: back, out: 0.3, down: 0.4, level: first[2] + 0.02, width: 0.2, thickness: 0.06, gather: 0.15, strength: THREE.MathUtils.smoothstep(load, 0, 0.02) })
+        const at = this.pour(index++, { x: pour.x, y: pour.y, z: pour.z, way: back, out: 0.3, down: 0.4, level: first[2] + 0.02, width: 0.2, thickness: 0.06, gather: 0.15, strength: pour.runs ? THREE.MathUtils.smoothstep(load, 0, 0.02) : 0 })
         this.land(at.x, at.y, at.z, [0, 0], 0.12, at.strength * Math.min(1, load * 20))
       }
       const dx = last[0] - before[0], dy = last[1] - before[1], l = Math.hypot(dx, dy) || 1
