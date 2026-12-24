@@ -2,7 +2,7 @@ import type { Edge, GardenLayout } from '../layout'
 import { pathLength } from '../layout'
 import { rasterize, regionContains, type Region, type Vec2 } from '../polygon'
 import {
-  GATE_BUCKET_DEPTH, GATE_BUCKET_RADIUS, SPOUT_WHEEL_DROP, TILE_HEIGHT, TILE_SHARE, TIPPER_ARM, TIPPER_NODE, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, paddleCount, tipperPoint,
+  GATE_BUCKET_DEPTH, GATE_BUCKET_RADIUS, SPOUT_WHEEL_DROP, TILE_HEIGHT, TILE_SHARE, TIPPER_ARM, TIPPER_NODE, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, mouthShare, paddleCount, tipperPoint,
 } from '../mechanics'
 import { GateBody, ScoopBody, TileRow, pailShape, seesawShape } from './chain'
 import { OpenChannel } from './channel'
@@ -853,11 +853,7 @@ export class PhysicsWorld {
     }
     if (lip.tipper >= 0) {
       const tube = this.tippers[lip.tipper]
-      // Does the falling sheet meet the tube's mouth?
-      const [mx, my, mz] = tipperPoint(this.layout.tippers[lip.tipper], -TIPPER_ARM, tube.angle)
-      const fall = Math.sqrt(2 * Math.max(0, z - mz) / G)
-      const reach = Math.hypot(x + vx * fall - mx, y + vy * fall - my)
-      const caught = reach < TIPPER_RADIUS * 1.3 ? volume * tube.catchShare(lip.width) : 0
+      const caught = volume * tube.catchShare(lip.width) * mouthShare(this.layout.tippers[lip.tipper], tube.angle, lip.at, z, z - lip.z, speed)
       if (caught > 0) tube.volume += caught
       volume -= caught
     }

@@ -92,6 +92,28 @@ const shapeOf = (line: readonly Point[]) => {
   return shape
 }
 
+/** Points along a cubic Bézier curve, without its first. */
+const curved = ([a, b, c, d]: readonly Point[], steps = 14): Point[] => Array.from({ length: steps }, (_, k) => {
+  const t = (k + 1) / steps, s = 1 - t, at = (i: 0 | 1) => a[i] * s ** 3 + 3 * b[i] * s * s * t + 3 * c[i] * s * t * t + d[i] * t ** 3
+  return [at(0), at(1)]
+})
+
+/**
+ * The top edge of a pail's cheeks (x, z about the axle), from its tail to its
+ * spout. A pour stands over the spout by the head that drives it, so the edge
+ * arches up like a coal scuttle's and comes down to the spout round a nose.
+ */
+export function pailRim(size: number): Point[] {
+  const tail = PAIL[0], spout = PAIL[PAIL.length - 1], nose: Point = [0.362, 0.272]
+  return [tail, ...curved([tail, [-0.025, 0.366], [0.212, 0.346], nose]), ...curved([nose, [0.384, 0.261], [0.388, 0.238], spout], 6)].map(([x, z]) => [x * size, z * size])
+}
+
+/** The same for the right half of a seesaw, from its divider to its lip: a sweep that holds the head of water at the lip between two rounded prows. */
+export function seesawRim(size: number): Point[] {
+  const lip = SEESAW[3], prow: Point = [0.648, 0.456], top: Point = [0.053, SEESAW[0][1]]
+  return [top, ...curved([top, [0.263, 0.585], [0.47, 0.458], prow]), ...curved([prow, [0.69, 0.455], [0.704, 0.41], [lip[0], lip[1] + 0.005]], 8)].map(([x, z]) => [x * size, z * size])
+}
+
 /** A slim round pillar with a small foot and collar, carrying an axle. */
 function pillar(x: number, y: number, bottom: number, top: number, radius: number): THREE.BufferGeometry {
   const height = Math.max(0.05, top - bottom)
@@ -286,7 +308,7 @@ export class ChainDevices {
     frame.add(pivot)
     const line = eased(section, 0.34), parts = [trough(line, width, SHEET)]
     for (const s of [-1, 1]) {
-      const cheek = upright(shapeOf(line), 0.012)
+      const cheek = upright(shapeOf([...line, ...pailRim(size).slice(1, -1).reverse()]), 0.012)
       cheek.translate(0, s * (width / 2 - 0.006), 0)
       parts.push(cheek)
     }
@@ -330,10 +352,12 @@ export class ChainDevices {
       end.scale(1, width / (end.boundingBox!.max.y - end.boundingBox!.min.y), 1)
       timber.push(grained(end, s * 0.31, (x, y, z) => [y, x, z]))
       const cheek = new THREE.Shape()
-      const rise = foot + 0.17 * size
-      cheek.moveTo(-lip[0], lip[1] + 0.005); cheek.lineTo(-reach, foot - 0.03)
+      cheek.moveTo(-reach, foot - 0.03)
       cheek.quadraticCurveTo(-reach * 0.35, foot - 0.06, -0.075, -0.05); cheek.quadraticCurveTo(0, -0.085, 0.075, -0.05); cheek.quadraticCurveTo(reach * 0.35, foot - 0.06, reach, foot - 0.03)
-      cheek.lineTo(lip[0], lip[1] + 0.005); cheek.quadraticCurveTo(reach * 0.5, rise - 0.03, 0.05, right[0][1]); cheek.lineTo(-0.05, right[0][1]); cheek.quadraticCurveTo(-reach * 0.5, rise - 0.03, -lip[0], lip[1] + 0.005)
+      const rim = seesawRim(size)
+      for (const [x, z] of [...rim].reverse()) cheek.lineTo(x, z)
+      for (const [x, z] of rim) cheek.lineTo(-x, z)
+      cheek.closePath()
       const plate = upright(cheek, 0.026, 0.004)
       plate.translate(0, s * (width / 2 + 0.013), 0)
       timber.push(grained(plate, s * 0.17 + 0.5, (x, y, z) => [x, z, y]))
