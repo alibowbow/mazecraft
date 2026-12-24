@@ -5,8 +5,8 @@ on:
     paths:
       - 'src/features/waterSimulation/**'
       - 'src/features/waterStudio/**'
-      - 'e2e/deep-basin.spec.ts'
-      - 'e2e/cascade-optics.spec.ts'
+      - 'e2e/water-garden.spec.ts'
+      - 'e2e/free-surface-optics.spec.ts'
       - '.github/workflows/basin-visual.yml'
 
 permissions:
@@ -22,10 +22,17 @@ jobs:
       matrix:
         include:
           - scene: optics
-            specs: e2e/cascade-optics.spec.ts e2e/free-surface-optics.spec.ts
-          - scene: app
-            specs: e2e/deep-basin.spec.ts
+            specs: e2e/free-surface-optics.spec.ts
+          # Every garden renders in software: two runners share them.
+          - scene: app-1
+            suite: garden
+            specs: e2e/water-garden.spec.ts --shard=1/2
+          - scene: app-2
+            suite: garden
+            specs: e2e/water-garden.spec.ts --shard=2/2
     timeout-minutes: 15
+    env:
+      PLAYWRIGHT_SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
