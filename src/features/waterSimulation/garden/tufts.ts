@@ -167,7 +167,8 @@ function flowers(seed: number): THREE.BufferGeometry {
     const spine = [0, 0.5, 1].map(t => foot.clone().addScaledVector(dir, long * t * 0.8).add(new THREE.Vector3(0, 0, top * (1.2 * t - 0.75 * t * t))))
     leaves.leaf(spine, side, t => 0.038 * Math.sin(Math.PI * (0.18 + t * 0.8)) + 0.001, tint('#48803f', tone), tint('#93c06c', tone), new THREE.Vector3(dir.x * out * 0.7, dir.y * out * 0.7, 0.8).normalize())
   }
-  const petals = ['#fff8ee', '#ffb3c6', '#b59cf0', '#ffd766'], blooms = 26
+  // One colour to a clump, with a little white in it.
+  const main = ['#fffaf2', '#f7b6c9', '#b9a6ec'][Math.floor(seed / 17) % 3], petals = [main, main, main, '#fffaf2'], blooms = 26
   for (let i = 0; i < blooms; i++) {
     const out = Math.sqrt((i + 0.4) / blooms), azimuth = i * GOLDEN + 1.1, size = 0.04 + next() * 0.018
     const center = new THREE.Vector3(Math.cos(azimuth) * out * 0.36, Math.sin(azimuth) * out * 0.36, 0.2 - 0.09 * out * out + next() * 0.035)

@@ -142,8 +142,8 @@ export class ChainDevices {
   private readonly pips: { mesh: THREE.InstancedMesh; tile: number[]; local: THREE.Matrix4[] } | null = null
   private readonly hinges: THREE.Matrix4[] = []
   private readonly leans: Float32Array
-  private readonly teak = createWoodMaterial('#cba375', '#8d6443', 95, { roughness: 0.55 })
-  private readonly copper = createAgedMaterial('#eba27a', '#c47c56', { metalness: 1, roughness: 0.36, side: THREE.DoubleSide })
+  private readonly teak = createWoodMaterial('#cfb28e', '#9c7c5c', 95, { roughness: 0.55 })
+  private readonly copper = createAgedMaterial('#efd0bd', '#e6bfa8', { metalness: 1, roughness: 0.34, side: THREE.DoubleSide })
   private readonly rope = writeHeight(new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.95 }))
 
   constructor(private readonly layout: GardenLayout, private readonly stone: THREE.Material, private readonly brass: THREE.Material, private readonly water: THREE.Material) {

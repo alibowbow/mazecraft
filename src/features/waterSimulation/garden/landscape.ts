@@ -402,7 +402,7 @@ export function gardenTerrain(layout: GardenLayout): Terrain {
 
 /** Colours of the ground: fresh spring turf under pale stone. */
 const GROUND = {
-  turf: '#a6c488', moss: '#8ab274', straw: '#cfd39c', gravel: '#eee5d3', soil: '#a07a58', rock: '#d9d0c1', paving: '#e2dacb',
+  turf: '#97ba7c', moss: '#79a568', straw: '#b4c68a', gravel: '#eee5d3', soil: '#a07a58', rock: '#d9d0c1', paving: '#e2dacb',
 }
 
 const GROUND_GLSL = /* glsl */ `
@@ -632,6 +632,9 @@ function createStudioFloorMaterial(background: THREE.IUniform<THREE.Color>, halo
         // stands at its edge throw one, soft and without stray flecks.
         float thrown = smoothstep(0.12, 1.0, 1.0 - getShadowMask()) * (1.0 - smoothstep(0.5, 2.4, gap));
         vec3 shade = mix(vec3(1.0), vec3(0.70, 0.69, 0.70), thrown) * mix(vec3(0.62, 0.58, 0.55), vec3(1.0), contact);
+        // Sunlight pools on the floor around the island and fades into the page.
+        float pool = 1.0 - smoothstep(0.0, ${HALO.toFixed(1)}, gap);
+        shade *= mix(vec3(1.0), vec3(1.16, 1.09, 0.99), pool * pool * (1.0 - thrown));
         // Straight to the screen the backdrop is already display-encoded.
         #ifdef TONE_MAPPING
           shade = pow(shade, vec3(0.4545));
@@ -640,7 +643,7 @@ function createStudioFloorMaterial(background: THREE.IUniform<THREE.Color>, halo
       .replace('#include <tonemapping_fragment>', '')
       .replace('#include <colorspace_fragment>', '')
   }
-  material.customProgramCacheKey = () => 'garden-studio-floor-v1'
+  material.customProgramCacheKey = () => 'garden-studio-floor-v2'
   return material
 }
 

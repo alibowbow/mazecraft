@@ -226,12 +226,12 @@ export class GardenDevices {
   private readonly norias: Noria[] = []
   private readonly geometries: THREE.BufferGeometry[] = []
   /** Flights rolled from bronze sheet. */
-  private readonly flightMaterial = createAgedMaterial('#dcbd8c', '#b2905c', { metalness: 1, roughness: 0.48, side: THREE.DoubleSide })
+  private readonly flightMaterial = createAgedMaterial('#e8d5b0', '#cdb084', { metalness: 1, roughness: 0.48, side: THREE.DoubleSide })
   /** The level surface of the water in a pot; scaled and moved every frame. */
   private readonly potWater = new THREE.PlaneGeometry(1, 1)
   private readonly instanced: THREE.InstancedMesh[] = []
-  private readonly bamboo = createWoodMaterial('#dfc878', '#b39a48', 14, { roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 })
-  private readonly teak = createWoodMaterial('#c79f72', '#8a6242', 95, { roughness: 0.62 })
+  private readonly bamboo = createWoodMaterial('#dccf96', '#b5a565', 14, { roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 })
+  private readonly teak = createWoodMaterial('#cdb08c', '#9a7a5a', 95, { roughness: 0.62 })
   private readonly place = new THREE.Matrix4()
   private previousTime: number | null = null
   /** Set whenever a part moved, so the caller can refresh the shadows. */

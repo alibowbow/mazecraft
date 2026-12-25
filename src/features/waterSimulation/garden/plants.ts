@@ -491,7 +491,7 @@ export class GardenPlants {
       this.limb([from, from.clone().lerp(tip, 0.4).add(bend).add(vec(0, 0, -0.05 * s)), from.clone().lerp(tip, 0.75).addScaledVector(bend, 0.5).add(vec(0, 0, -0.03 * s)), tip], 0.036 * s, 0.014 * s, bark, 6)
       pads.push({ at: tip, r: r * s * roll(0.92, 1.1) })
     }
-    const dark = new THREE.Color('#3f7a42'), light = new THREE.Color('#86b954')
+    const dark = new THREE.Color('#457a50'), light = new THREE.Color('#8bb46a')
     for (const pad of pads) {
       const lobes = 3 + (pad.r > 0.25 * s ? 1 : 0), start = roll(0, 6.283)
       for (let i = 0; i < lobes; i++) {
@@ -514,7 +514,7 @@ export class GardenPlants {
 
   /** A cherry in full bloom, about 1.8 m: forking dark limbs under airy tiers of blossom. */
   private maple(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    const bark = new THREE.Color('#7a6058'), pale = new THREE.Color('#ffe9ee'), rose = new THREE.Color('#f59dba'), bud = new THREE.Color('#d9658f')
+    const bark = new THREE.Color('#7a6058'), pale = new THREE.Color('#fff4f3'), rose = new THREE.Color('#f8bccb'), bud = new THREE.Color('#e48ba8')
     const heart = root.clone().add(vec(0, 0, 1.2 * s)), sprays: { at: V3; r: number }[] = []
     const grow = (from: V3, direction: V3, length: number, radius: number, level: number) => {
       const bow = vec(roll(-1, 1), roll(-1, 1), roll(-0.2, 0.6)).multiplyScalar(length * 0.13)
@@ -549,7 +549,7 @@ export class GardenPlants {
 
   /** An Italian cypress, about 2.2 m: a slim dark flame. */
   private cypress(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    const dark = new THREE.Color('#346b3f'), light = new THREE.Color('#6fa554'), tall = 2.2 * s, foot = 0.12 * s
+    const dark = new THREE.Color('#3b6f4c'), light = new THREE.Color('#7ba568'), tall = 2.2 * s, foot = 0.12 * s
     this.limb([root.clone().add(vec(0, 0, -0.15 * s)), root.clone().add(vec(0, 0, 0.4 * s))], 0.05 * s, 0.04 * s, new THREE.Color('#6f5b49'))
     const radius = (t: number) => 0.205 * s * Math.sin(Math.PI * (0.13 + 0.87 * t) ** 0.72) ** 0.8
     // Stacked cushions fill the inside; upright sprays make the surface.
@@ -621,7 +621,7 @@ export class GardenPlants {
 
   /** A low drift of spring flowers, mostly of one colour, about half a metre across. */
   private flowers(root: V3, s: number, roll: ReturnType<typeof dice>, ground: (x: number, y: number) => number) {
-    const green = new THREE.Color('#74ab50'), palette = ['#fffaf0', '#ff9fb8', '#b79bf2', '#ffd45e', '#ffc3d3'].map(name => new THREE.Color(name))
+    const green = new THREE.Color('#74ab50'), palette = ['#fffaf2', '#f9bccd', '#c0aeee', '#fff1c9', '#fbd7df'].map(name => new THREE.Color(name))
     const spot = () => { const a = roll(0, 6.283), r = Math.sqrt(roll()) * 0.27 * s, px = root.x + Math.cos(a) * r, py = root.y + Math.sin(a) * r; return { a, r, at: vec(px, py, ground(px, py) - 0.01) } }
     const domed = (r: number) => 0.13 * s * Math.sqrt(Math.max(0, 1 - (r / (0.31 * s)) ** 2))
     for (let k = 0; k < 120; k++) {

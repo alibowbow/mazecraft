@@ -41,15 +41,15 @@ interface Finish {
 /** One stone per collection colour: honed, matt, each with one metal. */
 export const GARDEN_STONES: Record<WaterTheme, Finish> = {
   // White marble, warm in its veins.
-  porcelain: { stone: '#efe7d9', vein: '#d9c19b', bed: '#eadfc6', inlay: '#dcae58', roughness: 0.52, character: [0.75, 0.2, 0.15] },
+  porcelain: { stone: '#efe7d9', vein: '#d8c6a8', bed: '#efe3c8', inlay: '#d9b878', roughness: 0.52, character: [0.75, 0.2, 0.15] },
   // Mist-blue marble.
-  glacier: { stone: '#dde3e2', vein: '#a3b7bd', bed: '#e2e6dc', inlay: '#dcae58', roughness: 0.5, character: [1.2, 0.1, 0.2] },
+  glacier: { stone: '#dde3e2', vein: '#a3b7bd', bed: '#e2e6dc', inlay: '#d9b878', roughness: 0.5, character: [1.2, 0.1, 0.2] },
   // Rose sandstone.
-  terrace: { stone: '#ead0bc', vein: '#cf9c80', bed: '#ecdcc6', inlay: '#d2925f', roughness: 0.62, character: [1.2, 0.2, 0.3] },
+  terrace: { stone: '#ead0bc', vein: '#cf9c80', bed: '#ecdcc6', inlay: '#d6a585', roughness: 0.62, character: [1.2, 0.2, 0.3] },
   // Jade.
-  sage: { stone: '#d3dbc8', vein: '#98b196', bed: '#e4e6d2', inlay: '#dcae58', roughness: 0.48, character: [1.2, 0, 0.2] },
+  sage: { stone: '#d3dbc8', vein: '#98b196', bed: '#e4e6d2', inlay: '#d9b878', roughness: 0.48, character: [1.2, 0, 0.2] },
   // Slate, dark enough to set the water glowing.
-  basalt: { stone: '#77797a', vein: '#4b5157', bed: '#dcdfd6', inlay: '#e6b85c', roughness: 0.5, character: [1.1, 0.1, 0.8] },
+  basalt: { stone: '#77797a', vein: '#4b5157', bed: '#dcdfd6', inlay: '#e2c48a', roughness: 0.5, character: [1.1, 0.1, 0.8] },
 }
 
 interface Mood {
@@ -67,7 +67,7 @@ const LIGHTING: Record<WaterLight, Mood> = {
   // A clear spring morning: strong warm sun from the left, open shade as blue as the sky.
   daylight: { background: '#e2eff2', ground: '#d9c3a3', sun: [-0.66, -0.34, 0.8], color: '#ffefd2', intensity: 3.5, softness: 0.05, sky: 0.95, warmth: 0.15, haze: 0.35, exposure: 1.02 },
   // The last hour: honey-coloured sun, long shadows filled by a rosy sky.
-  golden: { background: '#fce5d5', ground: '#d8bc97', sun: [-0.72, -0.5, 0.44], color: '#ffc27c', intensity: 4.6, softness: 0.045, sky: 0.8, warmth: 0.75, haze: 0.6, exposure: 1.1 },
+  golden: { background: '#fbe9dc', ground: '#d8bc97', sun: [-0.72, -0.5, 0.44], color: '#ffcf98', intensity: 4.3, softness: 0.045, sky: 0.85, warmth: 0.5, haze: 0.6, exposure: 1.1 },
   // A bright north window: broad neutral light, shadows that barely have an edge.
   studio: { background: '#f3f4f5', ground: '#d6cec2', sun: [-0.5, -0.24, 0.9], color: '#fffaf2', intensity: 2.4, softness: 0.15, sky: 0.9, warmth: 0.0, haze: 1.0, exposure: 1.05 },
 }
@@ -229,7 +229,7 @@ export class GardenPresentation3D {
     this.uniforms.uOwner.value = owner
     mesh(solids.trim, this.trimMaterial, 'garden-spouts-and-tower')
     if (solids.planterSoil) mesh(solids.planterSoil, this.soilMaterial, 'garden-planter-soil', false)
-    const brass = createAgedMaterial('#e9ca80', '#c09a52', { metalness: 1, roughness: 0.38 })
+    const brass = createAgedMaterial('#ecdcb4', '#d9c08c', { metalness: 1, roughness: 0.34 })
     const opening = writeHeight(new THREE.MeshBasicMaterial({ color: 0x0b1416, side: THREE.DoubleSide }))
     this.materials.push(brass, opening)
     mesh(solids.brass, brass, 'garden-brass-pipe-and-drains')
@@ -395,9 +395,9 @@ export class GardenPresentation3D {
       water.attenuationColor.set('#e4f4f1')
       water.attenuationDistance = 2.2 + (1 - opacity) * 3
     } else if (appearance.profile === 'aqua') {
-      // Spring water over pale stone, not dye.
-      water.attenuationColor.set('#35b3aa')
-      water.attenuationDistance = 0.6 + (1 - opacity) * 1.1
+      // Spring water over pale stone: clear at the edge, blue-green where it is deep.
+      water.attenuationColor.set('#2ba3b0')
+      water.attenuationDistance = 0.62 + (1 - opacity) * 1.2
     } else {
       water.attenuationColor.set(appearance.color).lerp(new THREE.Color(0xffffff), 0.18)
       water.attenuationDistance = 0.3 + (1 - opacity) * 1.1
