@@ -2,7 +2,7 @@ import {
   along, circle, elbow, filleted, helix, lattice, latticeRim, NORIA_CLEARANCE, NORIA_TROUGH_DROP, originFor, RIM, roundBasin, roundedRect,
   routeSills, source, windOut, withCompanions, type Cell, type GardenDesign, type PlantKind, type Side, type SpoutDevice, type Vec3, type VesselSpec,
 } from './designs'
-import { tipperFrame, tipperLanding } from './mechanics'
+import { TIPPER_ARM, TIPPER_MOUTH_DROP, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, tipperFrame, tipperLanding } from './mechanics'
 import type { Vec2 } from './polygon'
 
 /**
@@ -79,7 +79,7 @@ export const CRAFT_MODULES: CraftModuleInfo[] = [
   { kind: 'maze', name: '미로 수조', description: '벽 사이로 물이 길을 찾아 흐르는 도자기 미로. 계단 둑마다 물이 넘어갑니다.', category: 'basin', spout: true, sizes: ['3×3', '4×3', '5×4'], height: '−1.0 m' },
   { kind: 'terraces', name: '계단 폭포', description: '층층이 낮아지는 수로. 둑마다 얇은 물막이 떨어지고 물레가 돌 수 있어요.', category: 'basin', spout: true, sizes: ['2단', '3단', '4단'], height: '−0.9~1.2 m' },
   { kind: 'pond', name: '연꽃 연못', description: '가운데 화분 섬을 두른 둥근 연못. 물이 잔잔히 머물다 흘러갑니다.', category: 'basin', spout: true, sizes: ['작게', '보통', '크게'], height: '−0.8 m' },
-  { kind: 'noria', name: '노리아 물레방아', description: '모터가 돌리는 거대한 물레. 통이 물을 떠 올려 옆 수로로 붓습니다. 좌·우로 수로 방향을 고릅니다.', category: 'lift', spout: false, sizes: ['R 1.5 m', 'R 1.85 m', 'R 2.2 m'], height: '+2~3 m' },
+  { kind: 'noria', name: '노리아 물레방아', description: '떨어지는 물이 물갈퀴를 밀어 돌리는 거대한 물레. 모자란 힘은 모터가 보태고, 물이 끊기면 멈춥니다. 통이 물을 떠 올려 옆 수로로 붓습니다. 좌·우로 수로 방향을 고릅니다.', category: 'lift', spout: false, sizes: ['R 1.5 m', 'R 1.85 m', 'R 2.2 m'], height: '+2~3 m' },
   { kind: 'screw', name: '아르키메데스 스크류', description: '기울어진 나선이 돌며 물 주머니를 한 칸씩 밀어 올립니다.', category: 'lift', spout: false, sizes: ['3.5 m', '4.5 m', '5.5 m'], height: '+1.5~2.5 m' },
   { kind: 'spiral', name: '나선 활강로 탑', description: '탑 꼭대기 탱크에서 나선 수로를 따라 빙글빙글 내려옵니다.', category: 'channel', spout: false, sizes: ['¾바퀴', '1¼바퀴', '2바퀴'], height: '−1.0~1.4 m' },
   { kind: 'zigzag', name: '지그재그 수로', description: '좌우로 꺾이며 내려가는 경사 수로. 물살이 모서리를 타고 돕니다.', category: 'channel', spout: false, sizes: ['3굽이', '4굽이', '5굽이'], height: '−0.8~1.1 m' },
@@ -145,6 +145,8 @@ interface BuildContext {
   nextTakesTipper: boolean
   /** Whether a tipping tube hangs over this one, reaching on beyond where its water lands. */
   underTipper: boolean
+  /** The module that hands its water on to this one. */
+  last?: CraftModule
 }
 
 interface Built {
@@ -271,6 +273,33 @@ function pondModule(ctx: BuildContext): Built {
   return { vessels: [vessel], next: spoutExit(ctx, at, dir, 0.4, floor + 0.2, e), boxes: [boxOf(vessel.outline, 0.2)], top: floor + wallHeight }
 }
 
+/**
+ * How far beyond the point where the water comes down a noria's axle stands:
+ * near enough for a fall to strike the floats on the near side, clear of the
+ * spout, tube, wheel or pipe the water comes from.
+ */
+function noriaReach({ cursor, last }: BuildContext, R: number, hub: number): number {
+  /** Half the wheel's breadth between two heights. */
+  const breadth = (from: number, to: number) => {
+    const z = Math.max(from, Math.min(to, hub)) - hub
+    return Math.sqrt(Math.max(0, R * R - z * z))
+  }
+  const exit = last && hasSpout(last.kind) ? last.exit : 'plain', crest = cursor.maxTop + 0.28, near = R * 0.86
+  if (last?.kind === 'siphon') return R + 0.3
+  if (exit === 'wheel') return R + 0.55
+  if (exit === 'chain') return R + 0.15
+  if (exit === 'tipper') {
+    // The tube's tail swings out over the wheel.
+    const pivot = crest - TIPPER_MOUTH_DROP - TIPPER_ARM * Math.sin(TIPPER_REST), back = (TIPPER_ARM + 0.06) * Math.cos(TIPPER_TIPPED)
+    const tail = back + TIPPER_TAIL * Math.cos(TIPPER_REST) + TIPPER_RADIUS * Math.sin(TIPPER_REST)
+    const under = pivot - TIPPER_TAIL * Math.sin(TIPPER_REST) - TIPPER_RADIUS - 0.12
+    const wide = breadth(under, crest)
+    return wide > 0 ? Math.max(near, tail + wide + 0.04) : near
+  }
+  // The end of the lip, a quarter of a metre back from where its water lands.
+  return Math.max(near, breadth(crest - 0.15, crest + 0.35) - 0.17)
+}
+
 function noriaModule(ctx: BuildContext): Built {
   const { module, cursor } = ctx
   if (cursor.maxTop < 0.62 || cursor.maxLevel < 0.3) throw new CraftError('노리아 수조를 놓을 높이가 부족해요.')
@@ -280,8 +309,8 @@ function noriaModule(ctx: BuildContext): Built {
   // The trough leaves beside the wheel, along its axle, to the chosen side.
   const sideHeading = module.turn === 'right' ? (h + 3) % 4 : (h + 1) % 4
   const v = DIRS[sideHeading]
-  const wheel = along(cursor.landing, u, v, R + 0.55, 0)
-  const sumpFrom = -(R + 0.55) - 0.55, sumpTo = R + 0.45, sumpHalf = 1.05
+  const reach = noriaReach(ctx, R, hub), wheel = along(cursor.landing, u, v, reach, 0)
+  const sumpFrom = -Math.max(reach + 0.55, R + 0.5), sumpTo = R + 0.45, sumpHalf = 1.05
   const sumpCentre = along(wheel, u, v, (sumpFrom + sumpTo) / 2, 0)
   const outline = roundedRect(0, 0, sumpTo - sumpFrom, sumpHalf * 2, sumpHalf * 0.95).map(([a, b]) => along(sumpCentre, u, [-u[1], u[0]], a, b))
   const troughZ = hub + R - NORIA_TROUGH_DROP
@@ -467,7 +496,7 @@ export function compileCraft(course: CraftCourse): CraftResult {
     const module = course.modules[index], next = course.modules[index + 1], last = course.modules[index - 1]
     const ctx: BuildContext = {
       module, index, cursor, spoutLength: Math.max(0.45, backReach(next) - 0.2), nextTakesTipper: takesTipper(next),
-      underTipper: !!last && hasSpout(last.kind) && last.exit === 'tipper',
+      last, underTipper: !!last && hasSpout(last.kind) && last.exit === 'tipper',
     }
     let built: Built
     try {

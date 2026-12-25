@@ -13,6 +13,7 @@ import { WATER_STUDIO_PRESETS, createWaterStudioProject, type WaterStudioPresetI
 import type { WaterSculpture } from '../waterSimulation/garden'
 import { createGeneratedWaterMaze, DEFAULT_WATER_MAZE, WATER_MAZE_SHAPES, type WaterMazeOptions } from './createMaze'
 import { CinematicToggle, FloaterMenu, PLAYBACK_SPEEDS, SoundToggle, SpeedSelect, useCinematicPreference, useGardenSoundPreference } from './studioControls'
+import { FoldButton, readFolded, UnfoldButton, writeFolded } from './PanelFold'
 import './waterStudio.css'
 
 const STORAGE_KEY = 'mazecraft.water-studio.v1'
@@ -112,6 +113,9 @@ export default function WaterStudio({ initialProject, onProjectChange, onLibrary
   const [mode, setMode] = useState<'surface-3d' | 'free-surface'>('free-surface')
   const [tab, setTab] = useState<'water' | 'material' | 'light' | 'maze'>('water')
   const [tuningOpen, setTuningOpen] = useState(false)
+  /** On a wide screen: the panel put away, for a wider view. */
+  const [folded, setFolded] = useState(readFolded)
+  const foldPanel = (next: boolean) => { setFolded(next); writeFolded(next) }
   const [focus, setFocus] = useState(false)
   const [retry, setRetry] = useState(0)
   const [status, setStatus] = useState<FreeSurfaceStatus | null>(null)
@@ -265,12 +269,12 @@ export default function WaterStudio({ initialProject, onProjectChange, onLibrary
     setCustomProject(next); setMode('free-surface'); setTuningOpen(false); setEditError('')
   }
   const isDesigned = customProject || preferences.source === 'generated'
-  const openCreation = () => { setTab('maze'); setTuningOpen(true); setFocus(false) }
+  const openCreation = () => { setTab('maze'); setTuningOpen(true); foldPanel(false); setFocus(false) }
   const generate = () => { setTuningOpen(false); setCustomProject(null); update({ source: 'generated', generator: { ...draft, rows: Math.max(8, Math.min(32, Math.round(draft.rows || 12))), cols: Math.max(8, Math.min(32, Math.round(draft.cols || 12))) } }) }
   const sceneLabel = paused ? '일시정지' : !inflow ? '배수 중' : status?.saturated ? '유입 조절 중' : status?.reachedExit ? '흐르는 중' : '물을 붓는 중'
   const slider = (label: string, value: number, min: number, max: number, step: number, onChange: (n: number) => void, display: string) => <label className="ws-slider"><span>{label}<output>{display}</output></span><input type="range" aria-label={label} min={min} max={max} step={step} value={value} onChange={event => onChange(Number(event.target.value))} /></label>
 
-  return <main className={`water-studio${focus ? ' is-focused' : ''}${tuningOpen ? ' tuning-open' : ''}${mode === 'free-surface' ? ' is-2d' : ''}`} data-testid="water-studio" data-theme-name={preferences.look.theme}
+  return <main className={`water-studio${focus ? ' is-focused' : ''}${tuningOpen ? ' tuning-open' : ''}${folded ? ' tuning-folded' : ''}${mode === 'free-surface' ? ' is-2d' : ''}`} data-testid="water-studio" data-theme-name={preferences.look.theme}
     style={{ '--ws-scene': STUDIO_BACKGROUND, '--ws-material': selectedTheme.color } as CSSProperties}>
     <header className="ws-header">
       <button className="ws-brand" aria-label="메이즈크래프트 홈" onClick={onHome ?? onLibrary}><BrandMark /><div><strong>MAZECRAFT</strong><span>WATER ATELIER</span></div></button>
@@ -305,10 +309,11 @@ export default function WaterStudio({ initialProject, onProjectChange, onLibrary
         </div>
         </div>
         <span className="ws-camera-hint">드래그하여 회전 · 두 손가락으로 확대</span>
+        {folded && !focus && <UnfoldButton onUnfold={() => foldPanel(false)} />}
         {focus && <button className="ws-focus-exit" onClick={() => setFocus(false)}><X size={16} />몰입 화면 닫기</button>}
       </section>
       <aside className="ws-tuning" id="water-tuning" aria-label="시뮬레이션 튜닝">
-        <div className="ws-panel-heading"><div><span className="ws-eyebrow">DESIGN YOUR FLOW</span><h2>{{ maze: '미로 만들기', water: '물의 흐름', material: '색상과 재질', light: '조명' }[tab]}</h2></div><SlidersHorizontal size={20} /><button className="ws-mobile-tune ws-icon" aria-label="튜닝 닫기" onClick={() => setTuningOpen(false)}><X size={19} /></button></div>
+        <div className="ws-panel-heading"><div><span className="ws-eyebrow">DESIGN YOUR FLOW</span><h2>{{ maze: '미로 만들기', water: '물의 흐름', material: '색상과 재질', light: '조명' }[tab]}</h2></div><FoldButton onFold={() => foldPanel(true)} /><button className="ws-mobile-tune ws-icon" aria-label="튜닝 닫기" onClick={() => setTuningOpen(false)}><X size={19} /></button></div>
         <div className="ws-tabs" role="tablist" aria-label="튜닝 항목">{([['maze', '미로'], ['water', '물'], ['material', '색상'], ['light', '빛']] as const).map(([id, label]) => <button key={id} role="tab" id={`ws-tab-${id}`} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => {
           const tabs = ['maze', 'water', 'material', 'light'] as const
           const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0

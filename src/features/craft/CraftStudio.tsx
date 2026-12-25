@@ -20,6 +20,7 @@ import { ChallengePanel, Stars } from './ChallengePanel'
 import { CRAFT_KEY, CHALLENGE_KEY, readCourse, readChallengeSave, writeChallengeSave, nextChallengeId, type ChallengeSave } from './craftStorage'
 import { CHALLENGES, challengeCourse, judgeGoals, starsFor, type Challenge } from '../waterSimulation/garden/challenges'
 import type { GardenSculpture } from '../waterSimulation/garden'
+import { FoldButton, readFolded, UnfoldButton, writeFolded } from '../waterStudio/PanelFold'
 import '../waterStudio/waterStudio.css'
 import './craft.css'
 
@@ -57,6 +58,8 @@ export default function CraftStudio({ onHome, onWater, initialMode = 'free', exh
   })
   // Free crafting, or a challenge stage with its own palette and goals.
   const [mode, setMode] = useState<'free' | 'challenge'>(initialMode)
+  const watching = useRef(false)
+  watching.current = mode === 'challenge'
   const [cleared, setCleared] = useState<{ stage: string; stars: number; open: boolean } | null>(null)
   const stage = CHALLENGES.find(item => item.id === stageId) ?? CHALLENGES[0]
   const challenge = mode === 'challenge' ? stage : null
@@ -75,6 +78,8 @@ export default function CraftStudio({ onHome, onWater, initialMode = 'free', exh
   const [follow, setFollow] = useState(false)
   const [focus, setFocus] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
+  /** On a wide screen: the panel put away, for a wider view. */
+  const [folded, setFolded] = useState(readFolded)
   const [sound, setSound] = useGardenSoundPreference()
   const [renderState, setRenderState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [status, setStatus] = useState<FreeSurfaceStatus | null>(null)
@@ -117,12 +122,23 @@ export default function CraftStudio({ onHome, onWater, initialMode = 'free', exh
     const mount = mountRef.current
     if (!mount || !shown) return
     let disposed = false
-    let runtime: FreeSurfaceRuntime | null = null
+    let runtime: FreeSurfaceRuntime | null = null, judged = 0
     setRenderState('loading'); setStatus(null); setPaused(true); setInflow(true)
     try {
       runtime = new FreeSurfaceRuntime(mount, project, 'high', 'natural',
         () => { if (!disposed) setRenderState('ready') },
-        next => { if (!disposed) setStatus(next) },
+        next => {
+          if (disposed) return
+          // Free play shows only whether the water runs and has arrived; a
+          // stage's goals are judged a few times a second. Anything more
+          // would draw the whole page again for nothing.
+          const now = performance.now(), due = watching.current && now - judged >= 250
+          setStatus(previous => {
+            if (previous && !due && previous.reachedExit === next.reachedExit && !previous.simulationTime === !next.simulationTime) return previous
+            return next
+          })
+          if (due) judged = now
+        },
         message => { if (!disposed) { setError(message); setRenderState('error') } },
         () => undefined, false, `garden:${shown}` as GardenSculpture)
       runtime.setLook(DEFAULT_WATER_LOOK)
@@ -187,6 +203,7 @@ export default function CraftStudio({ onHome, onWater, initialMode = 'free', exh
     setOpen(next.id)
   }
   // Browsers only start audio from a gesture: every play press (re)starts it.
+  const foldPanel = (next: boolean) => { setFolded(next); writeFolded(next) }
   const togglePlayback = () => { runtimeRef.current?.setSound(sound); runtimeRef.current?.setPaused(!paused); setPaused(!paused) }
   const toggleSound = () => { runtimeRef.current?.setSound(!sound); setSound(!sound) }
   const toggleInflow = () => { runtimeRef.current?.setInflow(!inflow); setInflow(!inflow) }
@@ -201,7 +218,7 @@ export default function CraftStudio({ onHome, onWater, initialMode = 'free', exh
   const sceneLabel = paused ? '일시정지' : !inflow ? '배수 중' : status?.reachedExit ? '흐르는 중' : '물을 붓는 중'
   const working = !issue && result.design
 
-  return <main className={`water-studio craft-studio${focus ? ' is-focused' : ''}${panelOpen ? ' tuning-open' : ''}`} data-testid="craft-studio"
+  return <main className={`water-studio craft-studio${focus ? ' is-focused' : ''}${panelOpen ? ' tuning-open' : ''}${folded ? ' tuning-folded' : ''}`} data-testid="craft-studio"
     style={{ '--ws-scene': STUDIO_BACKGROUND } as CSSProperties}>
     <header className="ws-header">
       <button className="ws-brand" aria-label="메이즈크래프트 홈" onClick={onHome}><BrandMark /><div><strong>MAZECRAFT</strong><span>WATER CRAFT</span></div></button>
@@ -259,10 +276,11 @@ export default function CraftStudio({ onHome, onWater, initialMode = 'free', exh
           </div>
         </div>
         <span className="ws-camera-hint">드래그하여 회전 · 오른쪽 버튼으로 이동 · 두 손가락으로 확대</span>
+        {folded && !focus && <UnfoldButton onUnfold={() => foldPanel(false)} />}
         {focus && <button className="ws-focus-exit" onClick={() => setFocus(false)}><X size={16} />몰입 화면 닫기</button>}
       </section>
       <aside className="ws-tuning craft-panel" aria-label="물길 크래프트">
-        <div className="ws-panel-heading"><div><span className="ws-eyebrow">CRAFT YOUR FLOW</span><h2>물길 크래프트</h2></div><Blocks size={20} /><button className="ws-mobile-tune ws-icon" aria-label="장치 목록 닫기" onClick={() => setPanelOpen(false)}><X size={19} /></button></div>
+        <div className="ws-panel-heading"><div><span className="ws-eyebrow">CRAFT YOUR FLOW</span><h2>물길 크래프트</h2></div><FoldButton onFold={() => foldPanel(true)} /><button className="ws-mobile-tune ws-icon" aria-label="장치 목록 닫기" onClick={() => setPanelOpen(false)}><X size={19} /></button></div>
         <div className="ws-segment craft-mode" role="group" aria-label="크래프트 모드">
           <button aria-pressed={mode === 'free'} onClick={() => switchMode('free')}>자유 제작</button>
           <button aria-pressed={mode === 'challenge'} onClick={() => switchMode('challenge')}>챌린지 <small>{Object.values(save.stars).reduce((sum, count) => sum + count, 0)}/{CHALLENGES.length * 3}★</small></button>

@@ -118,7 +118,10 @@ export class PaddleWheel {
 export interface Motor { stall: number; free: number }
 
 /**
- * A noria: pots on a great wheel, turned by a gear motor. A pot scoops as
+ * A noria: pots on a great wheel, turned by the water that comes to it. What
+ * falls on its floats pushes them down; a gear motor, engaged only while
+ * water arrives, adds what lifting that same water further than it fell
+ * still takes. With no water it coasts to a stop. A pot scoops as
  * it passes through the sump (it fills as deep as it is submerged), rides
  * up full, for it hangs upright on a pin, and spills into the trough as it
  * is tipped over the top. Its weight on the rising side is the load the motor
@@ -170,9 +173,10 @@ export class NoriaWheel {
     return total
   }
 
-  step(dt: number, scoops: Float64Array, share: number): void {
+  /** `push` engages the motor (0–1) and sets its pace, `blow` is what the falling water gives the floats this step (N·m·s). */
+  step(dt: number, scoops: Float64Array, share: number, push = 1, pace = 1, blow = 0): void {
     this.scooped = 0; this.poured = 0
-    let torque = 0, water = 0
+    let torque = blow / dt, water = 0
     for (let k = 0; k < this.count; k++) {
       const got = scoops[k] * share
       this.pots[k] += got; this.scooped += got
@@ -183,8 +187,9 @@ export class NoriaWheel {
       torque -= mass * G * this.potRadius * Math.sin(phi)
       water += mass
     }
-    const drive = this.motor.stall * Math.max(0, 1 - this.speed / this.motor.free)
-    torque += drive - 0.4 * this.inertia * this.speed
+    const drive = push * this.motor.stall * Math.max(0, 1 - this.speed / (this.motor.free * pace))
+    // The bearings, and the floats churning through the sump.
+    torque += drive - 0.4 * this.inertia * this.speed - 45 * this.radius ** 3 * this.speed * this.speed
     this.speed = Math.max(0, this.speed + torque / (this.inertia + water * this.potRadius ** 2) * dt)
     this.angle = wrap(this.angle + this.speed * dt)
   }

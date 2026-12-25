@@ -18,6 +18,24 @@ export class GardenShadows {
   private readonly softness = { value: 0.08 }
   /** For slow devices: one small fixed kernel, neither searching for covers nor widening. */
   readonly simple = { value: false }
+  /** Half the width (lattice steps) of the soft kernel. */
+  readonly half = { value: 4 }
+  private light = false
+  private frame: THREE.WebGLRenderTarget | null = null
+
+  /** Fine shadows look for their covers and widen with distance; light ones do neither. */
+  setDetail(detail: 'light' | 'medium' | 'fine'): void {
+    this.light = this.simple.value = detail === 'light'
+    this.half.value = detail === 'fine' ? 4 : 3
+  }
+
+  /**
+   * What is seen through the water is drawn a second time, into a picture of
+   * its own, and blurred by the ripples: there the light kernel always does.
+   */
+  private readonly choose = (renderer: THREE.WebGLRenderer): void => {
+    this.simple.value = this.light || renderer.getRenderTarget() !== this.frame
+  }
 
   /** Follow the light's fitted shadow camera; `softness` is penumbra radius per metre of separation. */
   update(light: THREE.DirectionalLight, softness: number): void {
@@ -27,9 +45,11 @@ export class GardenShadows {
   }
 
   apply(scene: THREE.Object3D): void {
+    if ((scene as THREE.Scene).isScene) (scene as THREE.Scene).onBeforeRender = (_renderer, _scene, _camera, target) => { this.frame = target as unknown as THREE.WebGLRenderTarget | null }
     scene.traverse(object => {
       const mesh = object as THREE.Mesh
       if (!mesh.isMesh) return
+      if (mesh.receiveShadow) mesh.onBeforeRender = this.choose
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
         if (this.materials.has(material)) continue
         this.materials.add(material)
@@ -40,20 +60,28 @@ export class GardenShadows {
           shader.uniforms.uSunShadowScale = this.scale
           shader.uniforms.uSunSoftness = this.softness
           shader.uniforms.uSunSimple = this.simple
+          shader.uniforms.uSunHalf = this.half
           shader.fragmentShader = shader.fragmentShader.replace('#include <shadowmap_pars_fragment>', shadowChunk)
+          // Leaves are lit by their crown, not by the way each one faces.
+          if (material.side !== THREE.DoubleSide) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', lightsChunk)
         }
-        material.customProgramCacheKey = () => `${key}:garden-sun-disc-v14`
+        material.customProgramCacheKey = () => `${key}:garden-sun-disc-v15`
       }
     })
   }
 }
 
+// A face turned away from the sun is in its own shade: nothing to look up.
+const lightsChunk = THREE.ShaderChunk.lights_fragment_begin.replace(
+  /(directLight\.color \*= )(\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap)/,
+  '$1dot( nonPerturbedNormal, directLight.direction ) < - 0.1 ? 0.0 : $2')
 const signature = 'float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {'
 const baseChunk = THREE.ShaderChunk.shadowmap_pars_fragment
 const shadowChunk = baseChunk.slice(0, baseChunk.indexOf(signature)) + /* glsl */ `
   uniform vec3 uSunShadowScale;
   uniform float uSunSoftness;
   uniform bool uSunSimple;
+  uniform int uSunHalf;
   // Widest penumbra (m): beyond it the shadow of a tall thing just stays soft.
   #define SUN_REACH 0.3
   // How far (as map depth) a cover must stand clear of the receiver's plane:
@@ -62,7 +90,7 @@ const shadowChunk = baseChunk.slice(0, baseChunk.indexOf(signature)) + /* glsl *
   #ifdef GARDEN_SIMPLE_SHADOW
     #define SUN_HALF 2
   #else
-    #define SUN_HALF (uSunSimple ? 2 : 4)
+    #define SUN_HALF (uSunSimple ? 2 : uSunHalf)
   #endif
   // Share of the light that arrives through a round kernel, radius lattice
   // steps wide, of every stride-th texel.

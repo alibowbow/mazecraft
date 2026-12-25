@@ -6,7 +6,7 @@ import type { SurfacePlan } from './physics/surface'
 import { writeHeight } from './materials'
 import { regionContains, type Vec2 } from './polygon'
 import type { GardenSnapshot } from './simulation'
-import { createTuftMaterial, tuftGeometry, tuftGroup, type TuftKind, type TuftPlacement } from './tufts'
+import { AFTER_WATER, createTuftMaterial, tuftGeometry, tuftGroup, type TuftKind, type TuftPlacement } from './tufts'
 
 type V3 = THREE.Vector3
 const vec = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
@@ -280,7 +280,7 @@ function lanternGeometry(): THREE.BufferGeometry {
 
 /** Leaves lit mostly as part of their crown (`aCrown`), with a soft `glow` of sun shining through them. */
 function createLeafMaterial(name: string, roughness: number, glow: number): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness: 0, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 0.65 })
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness: 0, side: THREE.DoubleSide, vertexColors: true, envMapIntensity: 0.65, ...AFTER_WATER })
   material.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aCrown;\nvarying vec3 vCrown;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCrown = normalMatrix * aCrown;')
@@ -343,8 +343,7 @@ export class GardenLotus {
 
   constructor(layout: GardenLayout, { grid, bed }: SurfacePlan) {
     this.group.name = 'garden-lotus'
-    // Drawn after the water, which would otherwise show them again, bent, as if they lay on its bed.
-    this.material.transparent = this.material.forceSinglePass = true
+    // Drawn after the water (AFTER_WATER), which would otherwise show them again, bent, as if they lay on its bed.
     layout.design.plants.forEach(({ kind, at: [x, y], scale }, i) => {
       const pool = kind === 'lotus' && layout.pools.find(({ region }) => regionContains(region, [x, y]))
       if (!pool) return

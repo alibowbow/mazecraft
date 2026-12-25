@@ -40,6 +40,19 @@ describe('garden post pipeline', () => {
     expect(drops).toBeGreaterThanOrEqual(1)
     expect(drops).toBeLessThanOrEqual(3)
   })
+
+  it('asks for less when frames miss 60 Hz, but not again when that gains nothing', () => {
+    // A tablet at 34 fps gets a cheaper picture; once it keeps up it is left alone.
+    const tablet = new PostGovernor()
+    let now = 0, drops = 0
+    for (let frame = 0; frame < 900; frame++) { now += drops ? 17 : 29; if (tablet.frame(now)) drops++ }
+    expect(drops).toBe(1)
+    // A screen held at 30 Hz stays there whatever is drawn.
+    const held = new PostGovernor()
+    now = drops = 0
+    for (let frame = 0; frame < 3000; frame++) { now += 33.3; if (held.frame(now)) drops++ }
+    expect(drops).toBe(1)
+  })
 })
 
 describe('garden shadows', () => {

@@ -83,6 +83,26 @@ export function tipperLanding(frame: TipperFrame): Vec2 {
   return [x, y]
 }
 
+/** The upright circle a noria's floats sweep: its axle, radius, width and the way the water runs beneath it. */
+export interface WheelSweep { center: Vec2; direction: Vec2; radius: number; hub: number; width: number; kind?: string }
+
+/**
+ * Seconds until water falling from (x, y, z) strikes a noria's floats on the
+ * side the water comes from, or -1 when it falls clear of the wheel.
+ */
+export function strikesNoria(wheel: WheelSweep, x: number, y: number, z: number, vx: number, vy: number, down = 0): number {
+  if (wheel.kind === 'screw') return -1
+  const [dx, dy] = wheel.direction, px = x - wheel.center[0], py = y - wheel.center[1]
+  const along = px * dx + py * dy, speed = vx * dx + vy * dy
+  if (Math.abs(along) > wheel.radius * 2.2) return -1
+  for (let t = 0; ; t += 0.015) {
+    const a = along + speed * t, up = z - down * t - 9.81 / 2 * t * t - wheel.hub
+    if (up < -wheel.radius || a > 0) return -1
+    if (a * a + up * up > wheel.radius * wheel.radius) continue
+    return Math.abs((py + vy * t) * dx - (px + vx * t) * dy) < wheel.width / 2 + 0.05 ? t : -1
+  }
+}
+
 /** Lowest point the tube reaches while tipped. */
 export function tipperLowest(frame: TipperFrame): number {
   return tipperPoint(frame, -TIPPER_ARM, TIPPER_TIPPED)[2] - TIPPER_RADIUS

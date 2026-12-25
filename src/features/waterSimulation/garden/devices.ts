@@ -7,7 +7,7 @@ import { NORIA_POTS, NORIA_SPILL, SCREW_PITCH } from './physics/world'
 import { Tray } from './physics/chain'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { board, createWoodMaterial, grained, merged, post, strut } from './timber'
-import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, paddleCount } from './mechanics'
+import { TIPPER_ARM, TIPPER_MOUTH_DROP, TIPPER_MOUTH_REACH, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, paddleCount } from './mechanics'
 
 interface Part { group: THREE.Group; pivot: THREE.Object3D }
 
@@ -214,6 +214,12 @@ export function noriaPour(lift: Lift, angle?: number): { x: number; y: number; z
   return { x: lift.center[0] + dx * x - dy * across, y: lift.center[1] + dy * x + dx * across, z: lift.hub + z, runs: past > -NORIA_SPILL && past < TIP_TO }
 }
 
+/** Whether a noria stands where a tipping tube's posts would go. */
+export function hangsOverWheel(layout: GardenLayout, tipper: Tipper): boolean {
+  return layout.lifts.some(({ kind, pool, center, direction: [dx, dy], radius }) => kind !== 'screw' && pool === tipper.pool
+    && Math.abs((tipper.pivot[0] - center[0]) * dx + (tipper.pivot[1] - center[1]) * dy) < radius + 0.15)
+}
+
 /**
  * The garden's machinery: bamboo tipping tubes (shishi-odoshi) that swing
  * with the simulated load, and paddle wheels whose speed follows the flow
@@ -294,9 +300,20 @@ export class GardenDevices {
     const axle = new THREE.CylinderGeometry(0.016, 0.016, span * 2 + 0.1, 12)
     this.mesh(axle, this.brass, group, 'garden-tipper-axle')
     const base = tipper.base - tipper.pivotZ
+    const [tx, , tz] = [TIPPER_TAIL * 0.8 * Math.cos(TIPPER_REST), 0, -TIPPER_TAIL * 0.8 * Math.sin(TIPPER_REST) - TIPPER_RADIUS]
+    if (hangsOverWheel(this.layout, tipper)) {
+      // No room for posts over a great wheel: two brackets off the spout carry the axle and the bar the tail knocks on.
+      const lip = -TIPPER_MOUTH_REACH - TIPPER_ARM * Math.cos(TIPPER_REST) - 0.1, under = TIPPER_MOUTH_DROP + TIPPER_ARM * Math.sin(TIPPER_REST) - 0.05
+      const arms = [-span, span].flatMap(y => [
+        strut(new THREE.Vector3(lip, y, under), new THREE.Vector3(0, y, 0), 0.035),
+        strut(new THREE.Vector3(0, y, 0), new THREE.Vector3(tx, y, tz - 0.02), 0.035),
+      ])
+      this.mesh(merged([...arms, strut(new THREE.Vector3(tx, -span - 0.02, tz - 0.02), new THREE.Vector3(tx, span + 0.02, tz - 0.02), 0.035)]), this.brass, group, 'garden-tipper-brackets')
+      this.group.add(group)
+      return { group, pivot }
+    }
     this.mesh(merged([post(0, -span, base, 0.05), post(0, span, base, 0.05)]), this.stone, group, 'garden-tipper-posts')
     // The closed end rests (and knocks) on a small stone post.
-    const [tx, , tz] = [TIPPER_TAIL * 0.8 * Math.cos(TIPPER_REST), 0, -TIPPER_TAIL * 0.8 * Math.sin(TIPPER_REST) - TIPPER_RADIUS]
     const stone = new THREE.CylinderGeometry(0.05, 0.06, Math.max(0.02, tz - base), 16)
     stone.rotateX(Math.PI / 2)
     stone.translate(tx, 0, (tz + base) / 2)

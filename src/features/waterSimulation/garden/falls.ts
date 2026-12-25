@@ -1,8 +1,8 @@
 import * as THREE from 'three'
-import type { GardenLayout, Tipper, Wheel } from './layout'
+import type { GardenLayout, Lift, Tipper, Wheel } from './layout'
 import type { GardenState } from './simulation'
 import { criticalDepth } from './geometry'
-import { TIPPER_ARM, TIPPER_RADIUS, TIPPER_TAIL, tipperPoint } from './mechanics'
+import { strikesNoria, TIPPER_ARM, TIPPER_RADIUS, TIPPER_TAIL, tipperPoint } from './mechanics'
 import { CHAIN_NOTCH, noriaPour } from './devices'
 import { GATE_STATE, PROFILE_SAMPLES, SCOOP_STATE, transportEdges } from './simulation'
 import { GATE_BUCKET_DEPTH, GATE_BUCKET_REACH } from './mechanics'
@@ -120,6 +120,9 @@ export class GardenFalls {
   readonly trays: readonly Tray[][]
   /** Wheels fed from above, by a spout or a siphon. */
   readonly wheels: readonly Wheel[]
+  /** Norias that falling water drives, and what fell on each this frame: how high and how strongly. */
+  private readonly norias: readonly Lift[]
+  private readonly struck: { z: number; strength: number }[]
   /** How strongly the water that lands on each tipper runs off again (0–1). */
   private readonly shed: number[]
 
@@ -128,13 +131,15 @@ export class GardenFalls {
     this.lips = waterLips(layout)
     this.shed = layout.tippers.map(() => 0)
     this.wheels = layout.wheels.filter(wheel => wheel.overshot)
+    this.norias = layout.lifts.filter(lift => lift.kind !== 'screw')
+    this.struck = this.norias.map(() => ({ z: 0, strength: 0 }))
     // One for the source, one per spout and tipper, one more down each rain
     // chain; chutes and siphons have their outfall, lifts the pour into their
     // trough as well.
     const perEdge = { spout: 1, chute: 1, lift: 2, siphon: 1, sill: 0, drain: 0 }
     this.trays = layout.scoops.map(scoop => (scoop.kind === 'pail' ? pailShape : seesawShape)(scoop.size, scoop.width).trays.map(section => new Tray(section, scoop.width)))
     // A gate spills into its bucket, which leaks; a scoop may pour over either lip.
-    const count = 1 + layout.tippers.length + layout.gates.length * 2 + layout.scoops.length * 2 + this.wheels.length + layout.edges.reduce((sum, edge) => sum + perEdge[edge.kind] + (edge.chain ? 1 : 0), 0)
+    const count = 1 + layout.tippers.length + layout.gates.length * 2 + layout.scoops.length * 2 + this.wheels.length + this.norias.length + layout.edges.reduce((sum, edge) => sum + perEdge[edge.kind] + (edge.chain ? 1 : 0), 0)
     for (let i = 0; i < count; i++) {
       const { material, uniforms: own } = createFallMaterial(uniforms, this.clock)
       own.uSeed.value = i * 0.381966 % 1
@@ -293,6 +298,17 @@ export class GardenFalls {
     return level
   }
 
+  /** Height at which water falling into `pool` strikes the floats of its noria, or `level` when it falls clear. */
+  private onNoria(pool: number, x: number, y: number, z: number, way: readonly [number, number], out: number, down: number, level: number, strength: number): number {
+    const k = this.norias.findIndex(lift => lift.pool === pool)
+    if (k < 0) return level
+    const time = strikesNoria(this.norias[k], x, y, z, way[0] * out, way[1] * out, down)
+    if (time < 0) return level
+    const at = z - down * time - G / 2 * time * time
+    this.struck[k].z = at; this.struck[k].strength = Math.max(this.struck[k].strength, strength)
+    return at
+  }
+
   private land(x: number, y: number, z: number, [halfX, halfY]: readonly [number, number], radius: number, strength: number): void {
     if (strength > 0.01) this.targets.push({ x, y, z, halfX, halfY, radius, strength: Math.min(1, strength) })
   }
@@ -312,6 +328,7 @@ export class GardenFalls {
 
   update(state: GardenState, inflow: boolean): void {
     this.targets.length = 0
+    for (const struck of this.struck) struck.strength = 0
     const { layout } = this
     if (state.time < this.time) {
       for (const stream of this.streams) { stream.runs = false; stream.stopped = -Infinity }
@@ -352,10 +369,12 @@ export class GardenFalls {
           landing = met.level; feet = met.feet; this.shed[edge.tipper] = met.sheds ? running(flow) * 0.7 : 0
         }
         const driven = this.wheels.find(wheel => wheel.edge === edge.index)
+        const onto = edge.tipper === undefined && !driven ? this.onNoria(edge.b, end[0], end[1], edge.crest + h, edge.normal, openSpeed(flow, edge.width), 0, landing, running(flow)) : landing
+        const drives = onto !== landing; landing = onto
         if (driven) landing = this.onWheel(driven, end[0], end[1], edge.crest + h, edge.normal, openSpeed(flow, edge.width), 0, landing)
         // The nose of the lip gathers it for the tube's mouth.
         const gather = edge.tipper !== undefined ? Math.min(0, TUBE_STREAM / DRAWN / edge.width - 1) : 0.05
-        this.fall(index++, end[0], end[1], edge.crest + h, edge.normal, landing, flow, edge.width, edge.tipper !== undefined ? 0.2 : 0.55, gather, { feet, held: !!driven })
+        this.fall(index++, end[0], end[1], edge.crest + h, edge.normal, landing, flow, edge.width, edge.tipper !== undefined ? 0.2 : 0.55, gather, { feet, held: !!driven || drives })
       } else if (edge.kind === 'sill') {
         // Over a step the pools' own surface bends down; only its foot breaks.
         const forward = q >= 0, sign = forward ? 1 : -1
@@ -377,7 +396,9 @@ export class GardenFalls {
       const strength = Math.max(this.shed[i], THREE.MathUtils.smoothstep(pour, 0, 0.008))
       // It slides down the tube and leaves along it.
       const back: [number, number] = [-tipper.direction[0], -tipper.direction[1]]
-      const { drop, ...at } = this.pour(index++, { x, y, z, way: back, out: 0.7 * Math.cos(angle), down: 0.1 + 0.7 * Math.max(0, -Math.sin(angle)), level: level(tipper.pool), width: TIPPER_RADIUS * 1.45, thickness: TIPPER_RADIUS * 0.6, gather: 0.3, strength })
+      const out = 0.7 * Math.cos(angle), down = 0.1 + 0.7 * Math.max(0, -Math.sin(angle)), pool = level(tipper.pool)
+      const onto = this.onNoria(tipper.pool, x, y, z, back, out, down, pool, strength)
+      const { drop, ...at } = this.pour(index++, { x, y, z, way: back, out, down, level: onto, held: onto !== pool, width: TIPPER_RADIUS * 1.45, thickness: TIPPER_RADIUS * 0.6, gather: 0.3, strength })
       this.land(at.x, at.y, at.z, [-back[1] * 0.1, back[0] * 0.1], 0.12, at.strength * (0.5 + drop))
     }
     for (const gate of layout.gates) {
@@ -424,7 +445,8 @@ export class GardenFalls {
       const dx = last[0] - before[0], dy = last[1] - before[1], l = Math.hypot(dx, dy) || 1
       // Leaving the open end the stream pulls in from the walls and aerates.
       const way: [number, number] = [dx / l, dy / l], z = last[2] + openDepth(arriving, width)
-      const foot = arriving <= 0 ? { level: level(edge.b), room: Infinity } : this.below(last[0], last[1], z, way, openSpeed(arriving, width), -1, level(edge.b), width * 0.84)
+      const pool = level(edge.b), onto = arriving > 0 ? this.onNoria(edge.b, last[0], last[1], z, way, openSpeed(arriving, width), 0, pool, running(arriving)) : pool
+      const foot = arriving <= 0 || onto !== pool ? { level: onto, room: Infinity, held: onto !== pool } : this.below(last[0], last[1], z, way, openSpeed(arriving, width), -1, pool, width * 0.84)
       this.fall(index++, last[0], last[1], z, way, foot.level, arriving, width, 0.65, Math.min(-0.16, foot.room * 0.88 / width - 1), foot)
     })
     for (const siphon of layout.siphons) {
@@ -444,6 +466,13 @@ export class GardenFalls {
       const { drop, ...at } = this.pour(index++, { x: wheel.center[0] + dx * wheel.radius * 0.75, y: wheel.center[1] + dy * wheel.radius * 0.75, z: wheel.z - wheel.radius * 0.5, way: wheel.direction, out: 0.4, down: 0.8, level: level(edge.b), width, thickness: Math.max(0.012, q / width / 0.9), gather: 0.1, aeration: 0.9, strength: running(q) * 0.75 })
       this.land(at.x, at.y, at.z, [-dy * width * 0.45, dx * width * 0.45], 0.1, at.strength * (0.5 + drop))
     }
+    // What struck a noria's floats rides down on them and runs off at the foot of the wheel.
+    this.norias.forEach((lift, k) => {
+      const struck = this.struck[k], [dx, dy] = lift.direction, R = lift.radius, pool = level(lift.pool), width = lift.width * 0.85
+      const z = Math.min(struck.z, lift.hub - R * 0.45), out = -Math.sqrt(Math.max(0, R * R - (lift.hub - z) ** 2)) - 0.03
+      const { drop, ...at } = this.pour(index++, { x: lift.center[0] + dx * out, y: lift.center[1] + dy * out, z, way: lift.direction, out: 0.35, down: 0.9, level: pool, width, thickness: 0.05, gather: 0.12, aeration: 0.95, strength: struck.strength * 0.7 })
+      this.land(at.x, at.y, at.z, [-dy * width * 0.45, dx * width * 0.45], 0.12, at.strength * (0.5 + drop))
+    })
     const drain = layout.edges.find(edge => edge.kind === 'drain')
     if (drain) {
       const rate = Math.max(0, state.discharge[drain.index])
