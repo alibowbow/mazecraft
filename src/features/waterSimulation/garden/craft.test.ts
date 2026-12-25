@@ -22,6 +22,17 @@ describe('craft mode', () => {
     layout.pools.forEach((pool, i) => expect(state.garden.levels[i], `pool ${i}`).toBeLessThan(pool.brim - 0.02))
   }, 60_000)
 
+  it.each([['zigzag', 4.3], ['zigzag', 6.5], ['spiral', 4.3], ['spiral', 6.5], ['aqueduct', 6.5], ['noria', 3]] as const)('catches the last jet of a course that ends in a %s from %d m', (kind, source) => {
+    const result = compileCraft({ version: 1, name: 'high', source, modules: [module(kind, { turn: kind === 'zigzag' ? 'left' : 'straight' })] })
+    expect(result.issues).toEqual([])
+    const simulation = new GardenSimulation(compileGarden(result.design!), grid)
+    // Twice the supply, the most the craft studio offers, throws the farthest.
+    for (let step = 0; step < 60 * 4; step++) simulation.advance(0.25, 2)
+    const { diagnostics } = simulation.snapshot()
+    expect(diagnostics.escaped).toBe(0)
+    expect(diagnostics.reachedExit).toBe(true)
+  }, 60_000)
+
   it('builds every module, size and turn after a maze, or says why not', () => {
     const turns: CraftTurn[] = ['straight', 'left', 'right'], sizes: CraftSize[] = ['small', 'medium', 'large']
     for (const info of CRAFT_MODULES) for (const turn of turns) for (const size of sizes) {

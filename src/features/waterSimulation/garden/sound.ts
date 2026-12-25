@@ -1,6 +1,7 @@
 import type { GardenLayout } from './layout'
 import type { GardenState } from './simulation'
-import { TIPPER_REST } from './mechanics'
+import { pointAlong, TIPPER_REST } from './mechanics'
+import { GATE_STATE, SCOOP_STATE } from './simulation'
 
 /**
  * The garden's sound, driven by the same physics that moves the water:
@@ -22,7 +23,12 @@ export interface SoundFrame {
   knocks: number[]
   ticks: number[]
   surges: number[]
+  /** Struck wood, glaze and copper of a chain reaction: loudness and pitch (Hz). */
+  chimes: { level: number; pitch: number }[]
 }
+
+/** Five notes that sound well in any order, from C4. */
+const note = (step: number) => 261.63 * 2 ** ([0, 2, 4, 7, 9][((step % 5) + 5) % 5] / 12 + Math.floor(step / 5))
 
 /**
  * Where the viewer listens from: the point the view is centred on and the
@@ -53,16 +59,31 @@ export class GardenSoundAnalyzer {
   private readonly wheelTurns: number[]
   private readonly noriaTurns: number[]
   private readonly primed: boolean[]
+  private readonly fallen: boolean[]
+  private readonly tileAt: { x: number; y: number; z: number }[]
+  private readonly swung: boolean[]
+  private readonly gateOpen: boolean[]
+  private time = 0
 
   constructor(private readonly layout: GardenLayout) {
     this.tipped = layout.tippers.map(() => false)
     this.wheelTurns = layout.wheels.map(() => NaN)
     this.noriaTurns = layout.lifts.map(() => NaN)
     this.primed = layout.siphons.map(() => false)
+    this.tileAt = layout.tiles.flatMap(run => run.at.map(s => pointAlong(layout.edges[run.edge].path!, s)))
+    this.fallen = this.tileAt.map(() => false)
+    this.swung = layout.scoops.map(() => false)
+    this.gateOpen = layout.gates.map(() => false)
   }
 
   frame(state: GardenState, listener: Listener | null = null): SoundFrame {
     const { layout } = this
+    // Time runs backwards only when the garden is restarted: nothing has moved yet.
+    if (state.time < this.time) {
+      for (const flags of [this.tipped, this.primed, this.fallen, this.swung, this.gateOpen]) flags.fill(false)
+      this.wheelTurns.fill(NaN); this.noriaTurns.fill(NaN)
+    }
+    this.time = state.time
     let flow = state.sourceRate, power = 0, chainFlow = 0
     for (const edge of layout.edges) {
       const q = Math.abs(state.discharge[edge.index] ?? 0)
@@ -97,6 +118,7 @@ export class GardenSoundAnalyzer {
       this.primed[i] = primed > 0.5
       running += primed * near
     })
+    const chimes = this.chain(state, listener)
     const lifted = Array.from(state.liftLoads).reduce((sum, q) => sum + q, 0)
     const near = presence(listener)
     return {
@@ -105,8 +127,37 @@ export class GardenSoundAnalyzer {
       gurgle: Math.min(1, running),
       hum: layout.lifts.length ? (0.4 + 0.6 * soft(lifted / 0.03)) * near : 0,
       drips: Math.min(40, chainFlow * 900) * near,
-      knocks, ticks, surges,
+      knocks, ticks, surges, chimes,
     }
+  }
+
+  /** The chain reaction plays itself: each domino a note of a rippling run, each pail a step down. */
+  private chain(state: GardenState, listener: Listener | null): SoundFrame['chimes'] {
+    const { layout } = this, chimes: SoundFrame['chimes'] = []
+    this.tileAt.forEach(({ x, y, z }, i) => {
+      const lean = state.tiles[i]
+      if (!this.fallen[i] && lean > 0.9) {
+        this.fallen[i] = true
+        chimes.push({ level: 0.55 * hearing(listener, x, y, z), pitch: note(5 + 6 - Math.abs(i % 12 - 6)) })
+      } else if (lean < 0.3) this.fallen[i] = false
+    })
+    layout.scoops.forEach((scoop, i) => {
+      const angle = state.scoops[i * SCOOP_STATE], near = hearing(listener, scoop.at[0], scoop.at[1], scoop.z)
+      if (scoop.kind === 'seesaw') {
+        const side = angle > 0.3 ? true : angle < -0.3 ? false : this.swung[i]
+        if (side !== this.swung[i]) chimes.push({ level: near, pitch: note(-5) / (side ? 1 : 1.122) })
+        this.swung[i] = side
+      } else if (!this.swung[i] && angle > 1) {
+        this.swung[i] = true
+        chimes.push({ level: 0.8 * near, pitch: note(3 - i % 5) })
+      } else if (angle < 0.2) this.swung[i] = false
+    })
+    layout.gates.forEach((gate, i) => {
+      const open = state.gates[i * GATE_STATE] > gate.travel * 0.5
+      if (open !== this.gateOpen[i]) chimes.push({ level: 0.9 * hearing(listener, gate.at[0], gate.at[1], gate.crest), pitch: note(-8) })
+      this.gateOpen[i] = open
+    })
+    return chimes
   }
 }
 
@@ -137,6 +188,7 @@ export class GardenSound {
   private babbleDebt = 0
   private dripDebt = 0
   private lastTick = 0
+  private lastChime = 0
   private lastFrame = 0
 
   constructor(layout: GardenLayout) {
@@ -236,6 +288,14 @@ export class GardenSound {
       this.lastTick = now
       this.tick(now + Math.random() * 0.03, level)
     }
+    // The chain's notes, never closer than a brisk run however fast time goes.
+    for (const { level, pitch } of frame.chimes) {
+      if (level < 0.03) continue
+      const at = Math.max(now, this.lastChime + 0.07)
+      if (at > now + 0.25) break
+      this.lastChime = at
+      this.chime(at, level, pitch)
+    }
     const surge = Math.max(0, ...frame.surges)
     if (surge > 0.02) this.surge(now, surge)
     this.dripDebt += frame.drips * dt
@@ -282,6 +342,23 @@ export class GardenSound {
     body.start(at); body.stop(at + 0.25)
     this.burst(at, 0.05, 240, 1.4, out)
     this.burst(at + 0.04, 0.12, 900, 0.8, out, 0.25)
+  }
+
+  /** A soft mallet on glazed tile or copper: a round tone with a short woody start. */
+  private chime(at: number, level: number, pitch: number): void {
+    const context = this.context!, out = context.createGain(), soften = context.createBiquadFilter()
+    out.gain.value = 0.11 * level
+    soften.type = 'lowpass'; soften.frequency.value = 2200
+    out.connect(soften).connect(this.master!)
+    for (const [ratio, share, decay] of [[1, 1, 0.55], [2, 0.16, 0.25], [3.93, 0.12, 0.09]] as const) {
+      const tone = context.createOscillator(), gain = context.createGain()
+      tone.type = 'sine'; tone.frequency.value = pitch * ratio
+      gain.gain.setValueAtTime(0, at)
+      gain.gain.linearRampToValueAtTime(share, at + 0.004)
+      gain.gain.exponentialRampToValueAtTime(0.001, at + decay)
+      tone.connect(gain).connect(out)
+      tone.start(at); tone.stop(at + decay + 0.02)
+    }
   }
 
   /** One drop leaving a copper cup. */

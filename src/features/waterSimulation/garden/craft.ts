@@ -1,6 +1,6 @@
 import {
-  along, circle, filleted, helix, lattice, latticeRim, NORIA_CLEARANCE, NORIA_TROUGH_DROP, originFor, RIM, roundBasin, roundedRect,
-  routeSills, source, withCompanions, type Cell, type GardenDesign, type PlantKind, type Side, type SpoutDevice, type Vec3, type VesselSpec,
+  along, circle, elbow, filleted, helix, lattice, latticeRim, NORIA_CLEARANCE, NORIA_TROUGH_DROP, originFor, RIM, roundBasin, roundedRect,
+  routeSills, source, windOut, withCompanions, type Cell, type GardenDesign, type PlantKind, type Side, type SpoutDevice, type Vec3, type VesselSpec,
 } from './designs'
 import { tipperFrame, tipperLanding } from './mechanics'
 import type { Vec2 } from './polygon'
@@ -143,6 +143,8 @@ interface BuildContext {
   spoutLength: number
   /** Whether the next module can take a tipping tube over it. */
   nextTakesTipper: boolean
+  /** Whether a tipping tube hangs over this one, reaching on beyond where its water lands. */
+  underTipper: boolean
 }
 
 interface Built {
@@ -195,7 +197,11 @@ function mazeModule(ctx: BuildContext): Built {
   const exitCell = module.turn === 'straight' ? cellAt(length - 1, across > 1 ? (entryC + 1 + module.seed % (across - 1)) % across : 0)
     : module.turn === 'left' ? cellAt(length - 1, across - 1) : cellAt(length - 1, 0)
   const exit = { ...exitCell, side: SIDES[e] }
-  const maze = lattice({ cols, rows, pitch, origin: originFor(cursor.landing, entry, pitch), seed: `craft-maze-${module.seed}`, entry, exits: [exit], straightness: 0.4 })
+  const plan = { cols, rows, pitch, origin: originFor(cursor.landing, entry, pitch), seed: `craft-maze-${module.seed}`, entry, exits: [exit], straightness: 0.4 }
+  let maze = lattice(plan)
+  // No wall where the tail of a tube swings: then the maze starts out straight ahead.
+  const ahead = cellAt(1, entryC)
+  if (ctx.underTipper && !maze.joins(entry, ahead)) maze = lattice({ ...plan, ahead })
   const fractions = ({ small: [0.5], medium: [0.34, 0.67], large: [0.25, 0.5, 0.75] } as const)[module.size]
   const sills = routeSills(maze, maze.routes[0], [...fractions], () => false)
   const wallHeight = 0.84, firstCrest = 0.22
@@ -250,12 +256,16 @@ function pondModule(ctx: BuildContext): Built {
   const radius = ({ small: 1.3, medium: 1.6, large: 1.9 } as const)[module.size]
   const h = cursor.heading, d = DIRS[h]
   const centre = along(cursor.landing, d, [0, 0], radius - 0.75, 0)
+  // A little beyond the middle: in a small pond a strong pour would strike it,
+  // and a tube's tail anywhere. Where that leaves no room there is none.
+  const reach = Math.max(radius - 0.59, ctx.underTipper ? 1.25 : 0), isle = along(cursor.landing, d, [0, 0], reach, 0)
+  const planted = reach + 0.34 < radius * 2 - 0.75 - 0.2 - 0.3
   const wallHeight = 0.7
   const floor = floorFor(ctx, wallHeight, 0.32, '연꽃 연못')
   const e = turnHeading(h, module.turn), dir = DIRS[e]
   const at = along(centre, dir, [0, 0], radius, 0)
   const vessel = roundBasin(name(ctx, 'pond'), centre, radius, floor, wallHeight, 0.4, {
-    islands: [circle(centre[0], centre[1], 0.34, 48)], planters: [centre],
+    islands: planted ? [circle(isle[0], isle[1], 0.34, 48)] : [], planters: planted ? [isle] : [],
     spouts: [{ at, direction: dir, width: 0.6, crest: 0.2, length: ctx.spoutLength, device: spoutDevice(module.exit) }],
   })
   return { vessels: [vessel], next: spoutExit(ctx, at, dir, 0.4, floor + 0.2, e), boxes: [boxOf(vessel.outline, 0.2)], top: floor + wallHeight }
@@ -347,9 +357,10 @@ function spiralModule(ctx: BuildContext): Built {
   if (Math.abs(sweep) < Math.PI * 2 * turns - 1e-6) sweep += Math.PI * 2 * winding * Math.ceil(turns - Math.abs(sweep) / (Math.PI * 2))
   const cup = chuteCup(ctx, cupRadius, a0)
   const low = cup.crestZ - 0.24 * Math.abs(sweep) / (Math.PI * 2) - 0.1
-  const spiral = helix(cursor.landing, helixRadius, a0, sweep, cup.crestZ - 0.02, low + 0.04)
+  const { bend, join } = windOut(cursor.landing, cupRadius + 0.12, helixRadius, a0, winding)
+  const spiral = helix(cursor.landing, helixRadius, join, a0 + sweep - join, cup.crestZ - 0.02, low + 0.04)
   const end: Vec3 = [...along(cursor.landing, DIRS[e], [0, 0], helixRadius + 1.1, 0), low]
-  const path: Vec3[] = [[...cup.out(cupRadius + 0.12), cup.crestZ], [...cup.out(helixRadius), cup.crestZ - 0.01], ...spiral.slice(1), end]
+  const path: Vec3[] = [...bend.map(([x, y], k): Vec3 => [x, y, cup.crestZ - 0.02 * k / (bend.length - 1)]), ...spiral.slice(1), end]
   const [cx, cy] = cursor.landing
   return {
     vessels: [cup.vessel(path)], next: chuteExit(end, e), top: cup.top,
@@ -357,10 +368,9 @@ function spiralModule(ctx: BuildContext): Built {
   }
 }
 
-function polylineChute(ctx: BuildContext, plan: Vec2[], dropPerMetre: number, extraDrop: number, heading: number, cupRadius: number): Built {
+function polylineChute(ctx: BuildContext, smooth: Vec2[], dropPerMetre: number, extraDrop: number, heading: number, cupRadius: number): Built {
   const { cursor } = ctx
   const cup = chuteCup(ctx, cupRadius, angleOf(DIRS[cursor.heading]))
-  const smooth = filleted(plan, 0.35)
   let length = 0
   const lengths = smooth.map((p, k) => (length += k ? Math.hypot(p[0] - smooth[k - 1][0], p[1] - smooth[k - 1][1]) : 0))
   const low = cup.crestZ - dropPerMetre * length - extraDrop
@@ -377,13 +387,14 @@ function zigzagModule(ctx: BuildContext): Built {
   const legs = ({ small: 3, medium: 4, large: 5 } as const)[module.size]
   const h = cursor.heading, d = DIRS[h], l = DIRS[(h + 1) % 4], e = turnHeading(h, module.turn)
   const map = (a: number, c: number): Vec2 => along(cursor.landing, d, l, a, c)
-  const plan: Vec2[] = [map(0.67, 0)]
+  // Out of the cup straight ahead, then from side to side.
+  const bend = elbow(map(0.67, 0), d, map(1.52, 0.95), 0.3), plan: Vec2[] = [bend[bend.length - 1]]
   let a = 0.67
   for (let k = 0; k < legs; k++) { a += 0.85; plan.push(map(a, (k % 2 === 0 ? 1 : -1) * 0.95)) }
   a += 0.5
   if (module.turn === 'straight') plan.push(map(a, 0), map(a + 0.8, 0))
   else { const side = module.turn === 'left' ? 1 : -1; plan.push(map(a, 0), map(a, side * 1.3)) }
-  return polylineChute(ctx, plan, 0.035, 0.12, e, 0.55)
+  return polylineChute(ctx, [...bend.slice(0, -1), ...filleted(plan, 0.35)], 0.035, 0.12, e, 0.55)
 }
 
 function aqueductModule(ctx: BuildContext): Built {
@@ -394,7 +405,7 @@ function aqueductModule(ctx: BuildContext): Built {
   const plan: Vec2[] = [map(0.67, 0), map(0.67 + span, 0)]
   if (module.turn !== 'straight') plan.push(map(0.67 + span, (module.turn === 'left' ? 1 : -1) * 1.4))
   else plan.push(map(0.67 + span + 0.6, 0))
-  return polylineChute(ctx, plan, 0.015, 0.05, e, 0.55)
+  return polylineChute(ctx, filleted(plan, 0.35), 0.015, 0.05, e, 0.55)
 }
 
 function siphonModule(ctx: BuildContext): Built {
@@ -453,9 +464,10 @@ export function compileCraft(course: CraftCourse): CraftResult {
     return { design: null, issues, stages, plan }
   }
   for (let index = 0; index < course.modules.length; index++) {
-    const module = course.modules[index], next = course.modules[index + 1]
+    const module = course.modules[index], next = course.modules[index + 1], last = course.modules[index - 1]
     const ctx: BuildContext = {
       module, index, cursor, spoutLength: Math.max(0.45, backReach(next) - 0.2), nextTakesTipper: takesTipper(next),
+      underTipper: !!last && hasSpout(last.kind) && last.exit === 'tipper',
     }
     let built: Built
     try {
@@ -491,12 +503,14 @@ export function compileCraft(course: CraftCourse): CraftResult {
   }
   const drainCentre = along(cursor.landing, DIRS[cursor.heading], [0, 0], 0.3, 0)
   const drainBox = boxOf(circle(drainCentre[0], drainCentre[1], 1.15))
+  // Never far below what pours into it: from high up a jet would clear the pond.
+  const pondFloor = Math.max(0.04, cursor.maxTop - 1.6)
   const drainClash = boxes.slice(0, -1).findIndex(earlier => earlier.some(a => overlaps(a, drainBox, 0.05)))
   if (drainClash >= 0) {
     return fail(finish, 'finish-clash', '종착 연못이 앞의 장치와 겹쳐요. 마지막 장치의 방향을 바꿔 보세요.', { boxes: [drainBox], clashWith: drainClash - 1 })
   }
-  plan.parts.push({ module: finish, boxes: [drainBox], top: 0.56 })
-  vessels.push(roundBasin('receiving-basin', drainCentre, 0.95, 0.04, 0.56, 0.4, { drain: { crest: 0.12, width: 2.0, at: drainCentre } }))
+  plan.parts.push({ module: finish, boxes: [drainBox], top: pondFloor + 0.52 })
+  vessels.push(roundBasin('receiving-basin', drainCentre, 0.95, pondFloor, 0.56, 0.4, { drain: { crest: 0.12, width: 2.0, at: drainCentre } }))
   boxes.push([drainBox])
   // A few plants where there is room, beside the course.
   const plants: GardenDesign['plants'] = []
@@ -571,7 +585,7 @@ export function craftTemplates(): CraftTemplate[] {
       course: { version: 1, name: '시시오도시 정원', source: 3.8, modules: [
         m('pond', { size: 'medium', exit: 'tipper' }),
         m('maze', { size: 'small', exit: 'tipper', seed: 21, turn: 'right' }),
-        m('pond', { size: 'small' }),
+        m('pond', { size: 'medium' }),
       ] },
     },
     {

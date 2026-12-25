@@ -16,7 +16,7 @@ export class BucketWheel {
   speed = 0
   readonly buckets: Float64Array
   readonly capacity: number
-  private readonly inertia: number
+  readonly inertia: number
   /** Water spilled from each bucket in the last step, at its angle. */
   readonly spilled: Float64Array
 
@@ -91,7 +91,7 @@ export class BucketWheel {
 export class PaddleWheel {
   angle = 0
   speed = 0
-  private readonly inertia: number
+  readonly inertia: number
 
   constructor(readonly radius: number, readonly width: number) {
     const mass = 25 * radius * width + 1.5
@@ -120,17 +120,17 @@ export interface Motor { stall: number; free: number }
 /**
  * A noria: pots on a great wheel, turned by a gear motor. A pot scoops as
  * it passes through the sump (it fills as deep as it is submerged), rides
- * up full, and spills into the trough as it turns over the top. Its weight
- * on the rising side is the load the motor works against:
- * I·ω' = τ_motor(ω) − Σ m·g·r·sin φ − c·ω, with φ = 0 at the bottom and
- * growing up the rising side.
+ * up full, for it hangs upright on a pin, and spills into the trough as it
+ * is tipped over the top. Its weight on the rising side is the load the motor
+ * works against: I·ω' = τ_motor(ω) − Σ m·g·r·sin φ − c·ω, with φ = 0 at the
+ * bottom and growing up the rising side.
  */
 export class NoriaWheel {
   angle = 0
   speed = 0
   readonly pots: Float64Array
   readonly motor: Motor
-  private readonly inertia: number
+  readonly inertia: number
   /** Scooped and poured volumes of the last step. */
   scooped = 0
   poured = 0
@@ -203,7 +203,7 @@ export class NoriaWheel {
 export class SiphonPipe {
   primed = false
   flow = 0
-  private readonly area: number
+  readonly area: number
 
   constructor(readonly length: number, readonly diameter: number, readonly mouth: number, readonly trigger: number, readonly stop: number, readonly losses = 2.5) {
     this.area = Math.PI * diameter * diameter / 4
@@ -231,7 +231,9 @@ export class SiphonPipe {
  * An Archimedes screw in an inclined trough, turned by a gear motor. The
  * flights trap one pocket of water per pitch; each turn carries every pocket
  * one pitch up the axis. The lowest pocket fills as deep as its mouth sits
- * in the sump; the top pocket empties over the upper end. The load is the
+ * in the sump. The top one meets the open end of the trough: over its last
+ * turn the flight behind it pushes it out, as evenly as it advances, so one
+ * pocket has just run dry when the next begins to pour. The load is the
  * weight the flights push up the axis: τ = Σ m·g·sin α · p / 2π.
  */
 export class ScrewLift {
@@ -241,7 +243,7 @@ export class ScrewLift {
   readonly count: number
   readonly capacity: number
   readonly motor: Motor
-  private readonly inertia: number
+  readonly inertia: number
   scooped = 0
   poured = 0
 
@@ -255,9 +257,9 @@ export class ScrewLift {
     this.inertia = 60 * radius * radius * length
   }
 
-  /** Axial position of pocket k along the screw (0 at the bottom). */
-  position(k: number): number {
-    return (((k + this.angle / TAU) % this.count) + this.count) % this.count * this.pitch
+  /** Turns pocket k has ridden up the screw at an angle of the shaft: 0 at the bottom, `count` at the open end. */
+  private ridden(k: number, angle: number): number {
+    return (((k + angle / TAU) % this.count) + this.count) % this.count
   }
 
   /** Volume the bottom pocket wants from the sump this step. */
@@ -270,7 +272,7 @@ export class ScrewLift {
 
   private bottomPocket(): number {
     let best = 0, low = Infinity
-    for (let k = 0; k < this.count; k++) { const s = this.position(k); if (s < low) { low = s; best = k } }
+    for (let k = 0; k < this.count; k++) { const s = this.ridden(k, this.angle); if (s < low) { low = s; best = k } }
     return best
   }
 
@@ -287,10 +289,12 @@ export class ScrewLift {
     this.speed = Math.max(0, this.speed + torque / (this.inertia + water * this.radius ** 2) * dt)
     const before = this.angle
     this.angle += this.speed * dt
-    // A pocket that passes the top empties over the end.
+    // What is left of the last turn is the share of its water a pocket still holds.
     for (let k = 0; k < this.count; k++) {
-      const s0 = (((k + before / TAU) % this.count) + this.count) % this.count, s1 = (((k + this.angle / TAU) % this.count) + this.count) % this.count
-      if (s1 < s0) { this.poured += this.pockets[k]; this.pockets[k] = 0 }
+      const from = this.ridden(k, before), to = this.ridden(k, this.angle)
+      const kept = to < from ? 0 : Math.min(1, this.count - to) / Math.min(1, this.count - from), held = this.pockets[k] * kept
+      this.poured += this.pockets[k] - held
+      this.pockets[k] = held
     }
   }
 

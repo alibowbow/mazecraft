@@ -3,7 +3,7 @@ import { waterStartupTimeout, e2eTimeout } from './helpers/runtimeBudget'
 import { openWaterGarden } from './helpers/navigation'
 
 const canvasSelector = '[data-testid="water-studio-canvas"] canvas.water-simulation-canvas'
-const presets = [['포슬린 가든', 'atelier'], ['캐스케이드', 'cascade'], ['트윈 플로우', 'split'], ['리본', 'serpentine'], ['워터 가든', 'garden']] as const
+const presets = [['포슬린 가든', 'atelier'], ['캐스케이드', 'cascade'], ['트윈 플로우', 'split'], ['리본', 'serpentine'], ['워터 가든', 'garden'], ['워터 도미노', 'domino']] as const
 
 async function gardenState(page: import('@playwright/test').Page) {
   return page.evaluate(selector => {
@@ -32,8 +32,12 @@ for (const [label, id] of presets) {
     expect(dry.sculpture).toBe('garden')
     expect(dry.levels.length).toBeGreaterThanOrEqual(3)
     await page.getByRole('button', { name: '물 흘려보내기', exact: true }).click()
-    await expect.poll(async () => (await gardenState(page)).spills.filter(rate => rate > 0).length,
-      { timeout: e2eTimeout(120_000) }).toBeGreaterThan(0)
+    // The domino garden holds its water behind the sluice for half a minute, a long
+    // wait on a software renderer: its reservoir filling is flow enough.
+    await expect.poll(async () => {
+      const { spills, levels } = await gardenState(page)
+      return id === 'domino' ? levels.some((level, pool) => level > dry.levels[pool] + 0.05) : spills.some(rate => rate > 0)
+    }, { timeout: e2eTimeout(120_000) }).toBe(true)
     expect(errors).toEqual([])
   })
 }

@@ -86,7 +86,6 @@
 .ws-material-grid button[aria-pressed=true] { border-color: #619e9a; background: #f0f5ee; }
 .ws-material-grid button > svg { position: absolute; right: 6px; top: 6px; color: var(--ws-accent); }
 .ws-material-grid i { display: block; width: 46px; height: 46px; border-radius: 13px; transform: rotate(-9deg); background: linear-gradient(140deg, #ffffff55, transparent 38%), var(--material-color); box-shadow: 3px 4px 0 color-mix(in srgb, var(--material-color), #000000 12%), 6px 8px 10px #5553411a; }
-.ws-material-grid i[data-material=glacier] { box-shadow: inset 1px 1px 0 #ffffff, inset -4px -4px 0 #78b8c644, 3px 5px 0 #91c9d644, 5px 8px 9px #94c2ce33; border: 1px solid #c4e6eb; }
 .ws-light-options { display: flex; flex-direction: column; gap: 10px; }
 .ws-light-options button { padding: 12px 10px; border: 1px solid #e3e4db; border-radius: 8px; display: flex; align-items: center; gap: 12px; text-align: left; }
 .ws-light-options button[aria-pressed=true] { border-color: #85ada3; background: #f1f5ed; }
@@ -118,6 +117,7 @@
 .ws-preset:nth-child(2) { --ws-preview-water: #c0d7e5; --ws-preview-wall: #f3faff; }
 .ws-preset:nth-child(3) { --ws-preview-water: #83bfc3; --ws-preview-wall: #ebc3a5; }
 .ws-preset:nth-child(4) { --ws-preview-water: #b0d3c4; --ws-preview-wall: #ecf0d4; }
+.ws-preset:nth-child(6) { --ws-preview-water: #7fc9d3; --ws-preview-wall: #f0dcc6; }
 .ws-share { display: flex; align-items: center; flex-direction: column; gap: 4px; padding: 12px; border-radius: 8px; font-size: 9px !important; color: #597373 !important; }
 .ws-mobile-tune { display: none !important; }
 .ws-focus-exit { position: absolute; top: 20px; right: 20px; z-index: 6; display: flex; align-items: center; gap: 7px; border-radius: 25px; padding: 13px 18px; background: #fffcf2e8 !important; font-size: 11px !important; }
@@ -375,7 +375,9 @@
 @media(max-height:600px) and (min-width:541px) { .ws-canvas { inset:0 0 15px; } }
 .is-focused .ws-canvas { inset:0; }
 
-.ws-presets { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.ws-presets { grid-template-columns:repeat(6,minmax(0,1fr)); }
+/* Between a phone and a desktop six cards hold the miniatures or the names, not both. */
+@media(max-width:1100px) { .ws-preset .ws-miniature { display:none; } }
 @media(max-width:540px) {
   .ws-presets { display:flex; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:none; scroll-snap-type:x mandatory; }
   .water-studio .ws-preset { min-width:82px; flex:1 0 82px; scroll-snap-align:start; }

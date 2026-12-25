@@ -308,7 +308,7 @@ export class SculptedSurface {
           float caustic = pow(primary, 1.3) * (0.22 + focus * focus * 0.78) + pow(secondary, 2.0) * 0.20;
           // Concentrate received sunlight on the bed. A wall's shadow must
           // suppress the caustic too; water never makes the floor emissive.
-          reflectedLight.directDiffuse *= mix(1.0, 0.91 + caustic * 2.7, wet);
+          reflectedLight.directDiffuse *= mix(1.0, 0.86 + caustic * 3.4, wet);
         `)
     }
     this.floorMaterial.customProgramCacheKey = () => 'atelier-ceramic-basin-floor-v2'

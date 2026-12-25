@@ -12,7 +12,7 @@ export class StudioStage {
   private readonly botanicals: StudioBotanicals
 
   constructor(centerX: number, centerY: number, width: number, height: number, groundZ = -0.665) {
-    // Warm, lit sand that receives real shadows, matching the water gardens.
+    // Pale, lit ground that receives real shadows, matching the water gardens.
     this.material = new THREE.MeshStandardMaterial({ color: STUDIO_SAND, roughness: 0.93, envMapIntensity: 0.6 })
     const geometry = new THREE.PlaneGeometry(width * 8, height * 8)
     const floor = new THREE.Mesh(geometry, this.material)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GARDEN_IDS, createGardenDesign } from './designs'
+import { GARDEN_IDS, createGardenDesign } from './collection'
 import { compileGarden, type GardenLayout } from './layout'
 import { GardenSimulation } from './simulation'
 import { tipperLowest } from './mechanics'
@@ -74,6 +74,8 @@ function reachable(layout: GardenLayout, from: number, forward: boolean): Set<nu
       const [here, there] = forward ? [edge.a, edge.b] : [edge.b, edge.a]
       if (here === pool && there >= 0 && !seen.has(there)) { seen.add(there); queue.push(there) }
     }
+    // Tipping vessels hand their water on to the pools under them.
+    if (forward && layout.scoops.some(scoop => scoop.pool === pool)) for (const scoop of layout.scoops) if (!seen.has(scoop.pool)) { seen.add(scoop.pool); queue.push(scoop.pool) }
   }
   return seen
 }
@@ -109,14 +111,15 @@ describe.each(GARDEN_IDS)('%s water garden', { timeout: 120_000 }, id => {
     expect(layout.source.lipZ).toBeGreaterThan(layout.pools[layout.source.pool].brim + 0.2)
   })
 
-  it('runs a long journey through chutes, a noria and a siphon', () => {
+  it('carries its channels clear of every rim and its lifts uphill', () => {
     for (const edge of layout.edges) if (edge.path) {
       const end = edge.path[edge.path.length - 1]
       if (edge.kind !== 'siphon') expect(end[2], `${edge.kind} ${edge.index} clears the rim it pours over`).toBeGreaterThan(layout.pools[edge.b].brim + 0.1)
     }
     for (const lift of layout.lifts) {
       const edge = layout.edges[lift.edge]
-      expect(layout.pools[edge.b].floor, 'the noria lifts water uphill').toBeGreaterThan(layout.pools[edge.a].brim + 1)
+      expect(edge.path![0][2], 'the machine lifts water uphill').toBeGreaterThan(layout.pools[edge.a].brim + 1)
+      if (lift.kind === 'screw') continue
       // The whole wheel, frames included, stands inside its own sump.
       const sump = layout.vessels[layout.pools[lift.pool].vessel]
       const [dx, dy] = lift.direction, reach = lift.width / 2 + 0.52
@@ -163,9 +166,9 @@ describe.each(GARDEN_IDS)('%s water garden', { timeout: 120_000 }, id => {
     }
     layout.wheels.forEach((wheel, i) => {
       expect(run.turned[i], `wheel ${i} turns`).toBeGreaterThan(Math.PI)
-      expect(wheel.z - wheel.radius, `wheel ${i} clears its bed`).toBeGreaterThan(wheel.base)
+      expect(wheel.z - wheel.radius, `wheel ${i} clears its bed`).toBeGreaterThan(layout.pools[layout.edges[wheel.edge].b].floor)
     })
-    layout.lifts.forEach((_, i) => expect(run.lifted[i], `noria ${i} lifts`).toBeGreaterThan(0.005))
+    layout.lifts.forEach((_, i) => expect(run.lifted[i], `lift ${i} lifts`).toBeGreaterThan(0.005))
     if (layout.siphons.length) expect(run.primes, 'the siphon primes').toBeGreaterThanOrEqual(1)
   })
 
@@ -204,5 +207,12 @@ describe.each(GARDEN_IDS)('%s water garden', { timeout: 120_000 }, id => {
     const reset = simulation.snapshot()
     expect(reset.diagnostics.time).toBe(0)
     expect(reset.diagnostics.stored).toBe(0)
+    // Nothing of the first run is left: it goes as it would in a new garden.
+    const fresh = new GardenSimulation(layout, grid)
+    for (let step = 0; step < 40; step++) { simulation.advance(0.25, 1); fresh.advance(0.25, 1) }
+    const again = simulation.snapshot(), first = fresh.snapshot()
+    expect(again.diagnostics.massError / again.diagnostics.injected).toBeLessThan(1e-9)
+    expect(again.diagnostics.stored).toBe(first.diagnostics.stored)
+    expect(Array.from(again.garden.levels)).toEqual(Array.from(first.garden.levels))
   })
 })

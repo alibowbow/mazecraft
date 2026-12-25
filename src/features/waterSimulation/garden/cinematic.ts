@@ -31,6 +31,27 @@ interface Shot {
   length: number
 }
 
+/** Bed cells of one pool in the order they wet: the key each wets at, and its plan point (x, y). */
+export interface FrontCells { keys: Float32Array; points: Float32Array }
+
+/**
+ * The cell at the tip of a front that has wetted every key up to `front`: the
+ * newest one. Water running round a ring or into several arms has many tips,
+ * so from the `last` one (-1: none) it is the nearest of the newest, and the
+ * camera stays with one arm.
+ */
+export function frontCell({ keys, points }: FrontCells, front: number, last: number): number {
+  let low = 0, high = keys.length - 1
+  while (low < high) { const mid = (low + high + 1) >> 1; if (keys[mid] <= front) low = mid; else high = mid - 1 }
+  if (last < 0) return low
+  let tip = low, nearest = Infinity
+  for (let i = low; i >= 0 && keys[i] >= front - 0.4; i--) {
+    const away = Math.hypot(points[i * 2] - points[last * 2], points[i * 2 + 1] - points[last * 2 + 1])
+    if (away < nearest) { nearest = away; tip = i }
+  }
+  return tip
+}
+
 const smootherstep = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * t * (t * (t * 6 - 15) + 10) }
 
 export class CinematicDirector {

@@ -76,4 +76,17 @@ describe('Archimedes screw', () => {
     expect(Math.abs(scooped - poured - screw.held())).toBeLessThan(1e-12)
     expect(poured / 30).toBeGreaterThan(0.02)
   })
+
+  it('lets each pocket out over its last turn, so the trough above runs evenly', () => {
+    const screw = new ScrewLift(4.5, 0.3, 0.6, Math.PI / 6, 0.9)
+    let least = Infinity, most = 0, volume = 0, supplied = 0
+    for (let n = 0; n < 120 * 40; n++) {
+      screw.step(dt, screw.demand(dt, 0.2, 0.35))
+      supplied += screw.scooped; volume += screw.poured
+      if (n > 120 * 30) { least = Math.min(least, screw.poured / dt); most = Math.max(most, screw.poured / dt) }
+    }
+    expect(least).toBeGreaterThan(0.02)
+    expect(most).toBeLessThan(least * 1.15)
+    expect(Math.abs(supplied - volume - screw.held())).toBeLessThan(1e-12)
+  })
 })

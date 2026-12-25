@@ -6,7 +6,7 @@ import type { Polyline, Ring, Vec2 } from './polygon'
  * at different levels, and spouts that pour into the next, lower basin.
  * Plan coordinates: x right, y away from the viewer, z up (metres).
  */
-export type GardenId = 'atelier' | 'cascade' | 'split' | 'serpentine' | 'garden'
+export type GardenId = 'atelier' | 'cascade' | 'split' | 'serpentine' | 'garden' | 'domino'
 
 export interface SillSpec {
   /** Polyline across a gap, from one wall centreline to another. */
@@ -39,7 +39,8 @@ export type Vec3 = readonly [number, number, number]
 /**
  * A long open channel — aqueduct, slide or spiral — fed over a crest in the
  * rim like a spout. Its bed follows `path` (world x, y, z) from the rim's
- * outer face; water travels it at channel speed and pours off its end.
+ * outer face, which it leaves square to the opening; water travels it at
+ * channel speed and pours off its end.
  */
 export interface ChuteSpec {
   at: Vec2
@@ -48,6 +49,30 @@ export interface ChuteSpec {
   /** Crest above the basin's reference floor. */
   crest: number
   path: Vec3[]
+  /**
+   * A sluice blade shuts the chute. Water rises behind it until it spills
+   * over the blade into a bucket, whose weight hauls the blade up.
+   */
+  gate?: { blade: number; travel: number }
+  /** Hinged dominoes standing in the channel: arc length of the first and the last, and the gap between them. */
+  tiles?: { from: number; to: number; gap: number }
+}
+
+/**
+ * A hinged vessel that swings under the weight of the water it catches. A
+ * pail tips forwards and swings back; a seesaw has two trays and throws each
+ * load to the side that has just filled.
+ */
+export interface ScoopSpec {
+  kind: 'pail' | 'seesaw'
+  /** Pivot in plan and its height. */
+  at: Vec2
+  z: number
+  /** The way a pail pours; the line a seesaw rocks along. */
+  direction: Vec2
+  size: number
+  /** Length along the axle (m). */
+  width: number
 }
 
 /**
@@ -86,6 +111,8 @@ export interface SiphonSpec {
   diameter: number
   /** Pipe from the bell over the rim to its mouth (world x, y, z). */
   path: Vec3[]
+  /** A bucket wheel hung under its mouth: every flush sets it spinning. */
+  wheel?: { radius: number; width: number }
 }
 
 export interface VesselSpec {
@@ -119,16 +146,38 @@ export interface SourceSpec {
   width: number
   /** Pier silhouette; the ring garden uses a round central column. */
   round?: boolean
+  /** Share of the usual supply this spring gives (default 1). */
+  flow?: number
 }
 
+/** Planting and garden furniture, placed on the terrain (lotus: on the water). */
 export type PlantKind = 'olive' | 'rosemary' | 'fern' | 'stones'
+  | 'pine' | 'maple' | 'cypress' | 'grass' | 'flowers' | 'lotus' | 'lantern'
+
+/**
+ * The island a garden stands on. Its lawn lies at z = 0 and climbs to the
+ * raised basins, so they read as pools set into a hillside. Whatever is left
+ * out is grown from the basins themselves (crafted gardens give nothing).
+ */
+export interface LandscapeSpec {
+  /** Closed outline of the island; default: a soft hull around the course. */
+  island?: Ring
+  /** How steeply the ground falls away from raised basins (rise per metre); false keeps it flat. */
+  hill?: number | false
+  mounds?: { at: Vec2; radius: number; height: number }[]
+  patches?: { kind: 'gravel' | 'moss' | 'paving' | 'flowers'; outline: Ring }[]
+  /** Stepping-stone paths. */
+  paths?: Vec2[][]
+}
 
 export interface GardenDesign {
   /** A preset id, or the key a crafted garden is registered under. */
   id: string
   vessels: VesselSpec[]
   source: SourceSpec
+  scoops?: ScoopSpec[]
   plants: { kind: PlantKind; at: Vec2; scale: number; z?: number }[]
+  landscape?: LandscapeSpec
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +216,23 @@ export function arc(cx: number, cy: number, radius: number, from: number, to: nu
     const a = from + (to - from) * i / count
     return [cx + Math.cos(a) * radius, cy + Math.sin(a) * radius] as Vec2
   })
+}
+
+/** A bend that leaves `from` along `heading` and ends pointing straight at `to`. */
+export function elbow(from: Vec2, heading: Vec2, to: Vec2, radius: number): Vec2[] {
+  const side = Math.sign(heading[0] * (to[1] - from[1]) - heading[1] * (to[0] - from[0]))
+  const cx = from[0] - heading[1] * side * radius, cy = from[1] + heading[0] * side * radius, dx = to[0] - cx, dy = to[1] - cy
+  const start = Math.atan2(from[1] - cy, from[0] - cx), end = Math.atan2(dy, dx) - side * Math.acos(radius / Math.hypot(dx, dy))
+  return arc(cx, cy, radius, start, start + side * (((end - start) * side % TAU + TAU) % TAU))
+}
+
+/**
+ * The first bend of a spiral around `centre`: square out of a mouth at angle
+ * `a0`, and onto the circle of `radius` at angle `join`, where the two touch.
+ */
+export function windOut([x, y]: Vec2, mouth: number, radius: number, a0: number, winding: number): { bend: Vec2[]; join: number } {
+  const r = (radius ** 2 - mouth ** 2) / (2 * radius), join = a0 + winding * Math.atan2(r, mouth), side = a0 + winding * TAU / 4
+  return { bend: arc(x + Math.cos(a0) * mouth + Math.cos(side) * r, y + Math.sin(a0) * mouth + Math.sin(side) * r, r, a0 - winding * TAU / 4, join), join }
 }
 
 /** Replace each corner of an open polyline with a circular fillet. */
@@ -232,6 +298,8 @@ export interface LatticeOptions {
   solids?: Cell[]
   entry: Cell
   exits: (Cell & { side: Side })[]
+  /** The neighbour that the entry must open to. */
+  ahead?: Cell
   /** Probability of continuing straight in the depth-first carve. */
   straightness?: number
   corner?: number
@@ -244,6 +312,8 @@ export interface Lattice {
   routes: Cell[][]
   center(cell: Cell): Vec2
   vertex(i: number, j: number): Vec2
+  /** Whether two neighbouring cells open to one another. */
+  joins(a: Cell, b: Cell): boolean
   /** Sill across the passage between two consecutive route cells. */
   sillBetween(a: Cell, b: Cell): Vec2[]
   spout(exit: Cell & { side: Side }): { at: Vec2; direction: Vec2 }
@@ -253,7 +323,7 @@ export interface Lattice {
 const DIRS: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]]
 
 export function lattice(options: LatticeOptions): Lattice {
-  const { cols, rows, pitch, origin } = options
+  const { cols, rows } = options
   const random = seededRandom(options.seed)
   const index = (i: number, j: number) => j * cols + i
   const solid = new Uint8Array(cols * rows)
@@ -269,7 +339,6 @@ export function lattice(options: LatticeOptions): Lattice {
     }
   })
   const open = new Set<string>()
-  const edgeKey = (a: number, b: number) => a < b ? `${a}:${b}` : `${b}:${a}`
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const r = roomOf[index(i, j)]
     if (r < 0) continue
@@ -309,10 +378,49 @@ export function lattice(options: LatticeOptions): Lattice {
     let choice = candidates[Math.floor(random() * candidates.length)]
     const straight = candidates.filter(c => c.dir === top.dir && c.from === top.cell)
     if (straight.length && random() < straightness) choice = straight[0]
+    if (options.ahead && stack.length === 1) choice = candidates.find(c => c.to === index(options.ahead!.i, options.ahead!.j)) ?? choice
     open.add(edgeKey(choice.from, choice.to))
     markVisited(choice.to)
     stack.push({ cell: choice.to, dir: choice.dir })
   }
+  return latticeOf(options, solid, open)
+}
+
+const edgeKey = (a: number, b: number) => a < b ? `${a}:${b}` : `${b}:${a}`
+
+/**
+ * A maze drawn by hand: the water's route in compass runs from the entry
+ * ("E5 S4 W4 …"), with a wall between every two cells it does not join.
+ */
+export function meander(options: LatticeOptions, route: string): Lattice {
+  const { cols, rows } = options
+  const index = (i: number, j: number) => j * cols + i
+  const solid = new Uint8Array(cols * rows)
+  for (const cell of options.solids ?? []) solid[index(cell.i, cell.j)] = 1
+  const open = new Set<string>()
+  for (const room of options.rooms ?? []) for (let j = room.j; j < room.j + room.h; j++) for (let i = room.i; i < room.i + room.w; i++) {
+    if (i + 1 < room.i + room.w) open.add(edgeKey(index(i, j), index(i + 1, j)))
+    if (j + 1 < room.j + room.h) open.add(edgeKey(index(i, j), index(i, j + 1)))
+  }
+  const steps: Record<string, [number, number]> = { E: [1, 0], N: [0, 1], W: [-1, 0], S: [0, -1] }
+  let { i, j } = options.entry
+  for (const run of route.trim().split(/\s+/)) {
+    const [di, dj] = steps[run[0]]
+    for (let n = Number(run.slice(1)); n > 0; n--) {
+      const from = index(i, j)
+      i += di; j += dj
+      if (i < 0 || j < 0 || i >= cols || j >= rows) throw new RangeError(`Route ${run} leaves the lattice`)
+      open.add(edgeKey(from, index(i, j)))
+    }
+  }
+  return latticeOf(options, solid, open)
+}
+
+/** Walls, islands and routes of a lattice whose open passages are known. */
+function latticeOf(options: LatticeOptions, solid: Uint8Array, open: Set<string>): Lattice {
+  const { cols, rows, pitch, origin } = options
+  const index = (i: number, j: number) => j * cols + i
+  const start = index(options.entry.i, options.entry.j)
   const passable = (a: number, b: number) => open.has(edgeKey(a, b))
   // Routes through the tree (BFS over open passages).
   const routes = options.exits.map(exit => {
@@ -394,6 +502,7 @@ export function lattice(options: LatticeOptions): Lattice {
   const center = (cell: Cell): Vec2 => [origin[0] + (cell.i + 0.5) * pitch, origin[1] + (cell.j + 0.5) * pitch]
   return {
     walls, islands, routes, center, vertex,
+    joins: (a, b) => passable(index(a.i, a.j), index(b.i, b.j)),
     sillBetween(a, b) {
       if (a.i !== b.i) { const i = Math.max(a.i, b.i); return [vertex(i, a.j), vertex(i, a.j + 1)] }
       const j = Math.max(a.j, b.j); return [vertex(a.i, j), vertex(a.i + 1, j)]
@@ -436,27 +545,6 @@ export function routeSills(maze: Lattice, route: Cell[], fractions: number[], av
   return result
 }
 
-/** Where a spout's water meets the pool below (matches the layout compiler). */
-export function spoutLanding(spout: { at: Vec2; direction: Vec2 }, rimWidth: number, length: number): Vec2 {
-  const reach = rimWidth / 2 + length + 0.2
-  return [spout.at[0] + spout.direction[0] * reach, spout.at[1] + spout.direction[1] * reach]
-}
-
-/** A small receiving basin tucked against the vessel, below its last spout. */
-function drainBasin(spout: { at: Vec2; direction: Vec2 }, rimWidth: number, length: number, width: number, depth: number, floor = 0.06): VesselSpec {
-  const landing = spoutLanding(spout, rimWidth, length)
-  const [dx, dy] = spout.direction
-  const reach = depth / 2 - 0.45
-  const cx = landing[0] + dx * reach, cy = landing[1] + dy * reach
-  const along = Math.abs(dx) > Math.abs(dy)
-  return {
-    name: 'receiving-basin', floor, wallHeight: 0.46, wallWidth: WALL, rimWidth: 0.4,
-    outline: roundedRect(cx, cy, along ? depth : width, along ? width : depth, Math.min(width, depth) * 0.45),
-    walls: [], islands: [], sills: [], spouts: [], floors: [], planters: [],
-    drain: { crest: 0.12, width: 2.0, at: [cx + dx * 0.2, cy + dy * 0.2] },
-  }
-}
-
 /** A round basin with no inner walls. */
 export function roundBasin(name: string, center: Vec2, radius: number, floor: number, wallHeight: number, rimWidth: number, extra: Partial<VesselSpec> = {}): VesselSpec {
   return {
@@ -476,90 +564,14 @@ export function helix(center: Vec2, radius: number, a0: number, sweep: number, z
   })
 }
 
-export interface TailOptions {
-  /** Which side of the course the tower stands on (+1: left of the flow). */
-  side: 1 | -1
-  /** Full turns of the spiral before it straightens out (plus three quarters). */
-  turns?: number
-  noriaRadius?: number
-}
-
 /** Axle height above the wheel's reach: its rims clear the sump bed and its pots dip. */
 export const NORIA_CLEARANCE = 0.1
 /** Trough bed below the top of the wheel: under the pots' path as they pour. */
 export const NORIA_TROUGH_DROP = 0.47
 
-/** Length of the cantilever a machine tail expects on the spout that feeds it. */
-export const TAIL_SPOUT_LENGTH = 0.8
-
-/**
- * The machine run that closes every course. The last spout tips into a sump;
- * a great noria lifts the water to a trough that feeds a head tank on a
- * tower; a spiral chute winds down around the tower into a cistern; a bell
- * siphon empties the cistern in rushes into the receiving basin and its drain.
- */
-export function machineTail(spout: { at: Vec2; direction: Vec2 }, rimWidth: number, options: TailOptions): VesselSpec[] {
-  const u = spout.direction, v: Vec2 = [-u[1] * options.side, u[0] * options.side]
-  const lipEnd = along(spout.at, u, v, rimWidth / 2 + TAIL_SPOUT_LENGTH, 0)
-  const R = options.noriaRadius ?? 1.85, hub = NORIA_CLEARANCE + R, W = 0.5
-  // The wheel turns in the plane of the course, clear of the spout's jet;
-  // the current it sets up runs along the sump under the wheel. Pots rise on
-  // the far side and pour over the top into a trough that sits beside the
-  // wheel, under the pots' path, and leaves along the axle towards the tower.
-  const wheel = along(lipEnd, u, v, R + 0.75, 0)
-  const sumpFrom = -(R + 0.75) - 0.5, sumpTo = R + 0.45, sumpHalf = 1.05
-  const sumpCenter = along(wheel, u, v, (sumpFrom + sumpTo) / 2, 0)
-  const sumpLength = sumpTo - sumpFrom
-  const tower = along(wheel, u, v, 0, 3.9)
-  const troughZ = hub + R - NORIA_TROUGH_DROP
-  const sump: VesselSpec = {
-    name: 'noria-sump', floor: 0.05, wallHeight: 0.5, wallWidth: 0.3, rimWidth: 0.4,
-    // A long basin laid along the course (any heading).
-    outline: roundedRect(0, 0, sumpLength, sumpHalf * 2, sumpHalf * 0.95).map(([a, b]) => along(sumpCenter, u, [-u[1], u[0]], a, b)),
-    walls: [], islands: [], sills: [], spouts: [], floors: [], planters: [],
-    lifts: [{
-      center: wheel, direction: u, radius: R, hub, width: W,
-      path: [[...along(wheel, u, v, 0, W / 2 + 0.06), troughZ], [...along(tower, u, v, 0, -0.45), troughZ - 0.1]] as Vec3[],
-    }],
-  }
-  const cupRadius = 0.75, crest = 0.1, cupFloor = troughZ - 0.1 - 0.85
-  const helixRadius = 1.3
-  // Start facing away from the trough, wind counter-clockwise (seen from
-  // above, relative to the course) and leave heading down-course.
-  const a0 = Math.atan2(v[1], v[0]), aEnd = Math.atan2(u[1], u[0])
-  let sweep = ((aEnd - a0) * options.side % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2)
-  sweep = (sweep + Math.PI * 2 * (options.turns ?? 1)) * options.side
-  const top = cupFloor + crest, low = 1.98
-  const out = (r: number): Vec2 => along(tower, u, v, 0, r)
-  const spiral = helix(tower, helixRadius, a0, sweep, top - 0.02, low + 0.04)
-  const cistern = along(tower, u, v, helixRadius + 1.7, 0)
-  const cup = roundBasin('head-tank', tower, cupRadius, cupFloor, 0.7, 0.24, {
-    chutes: [{
-      at: out(cupRadius), direction: v, width: 0.6, crest,
-      path: [[...out(cupRadius + 0.12), top], [...out(helixRadius), top - 0.01], ...spiral.slice(1), [...along(tower, u, v, helixRadius + 1.25, 0), low]] as Vec3[],
-    }],
-  })
-  const receiving = along(cistern, u, v, 2.5, 0)
-  const siphonBasin = roundBasin('siphon-cistern', cistern, 0.85, 0.95, 0.9, 0.3, {
-    siphons: [{
-      at: cistern, trigger: 0.32, stop: 0.1, diameter: 0.42,
-      path: [[...cistern, 1.0], [...cistern, 2.02], [...along(cistern, u, v, 1.9, 0), 2.02], [...along(cistern, u, v, 1.9, 0), 0.72]] as Vec3[],
-    }],
-  })
-  const drain = roundBasin('receiving-basin', receiving, 0.95, 0.04, 0.56, 0.4, { drain: { crest: 0.12, width: 2.0, at: receiving } })
-  return [sump, cup, siphonBasin, drain]
-}
-
-function inRoom(rooms: LatticeOptions['rooms'] = [], solids: Cell[] = []) {
-  return (cell: Cell) => rooms.some(room => cell.i >= room.i - 1 && cell.i <= room.i + room.w && cell.j >= room.j - 1 && cell.j <= room.j + room.h)
-    || solids.some(solid => Math.abs(solid.i - cell.i) + Math.abs(solid.j - cell.j) <= 1)
-}
-
-
 // ---------------------------------------------------------------------------
-// The five collection pieces
+// Shared proportions
 
-export const WALL = 0.34
 export const RIM = 0.5
 /** Horizontal travel of the source pour, lip to landing (m). */
 export const SOURCE_THROW = 0.3
@@ -572,251 +584,9 @@ export function source(landing: Vec2, towerOffset: Vec2, lipZ: number, width = 0
   return { tower: [landing[0] + towerOffset[0], landing[1] + towerOffset[1]], lip, lipZ, width }
 }
 
-function towards(from: Vec2, to: Vec2, distance: number): Vec2 {
-  const d = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1
-  return [from[0] + (to[0] - from[0]) / d * distance, from[1] + (to[1] - from[1]) / d * distance]
-}
-
 /** Origin that centres `cell` of a lattice on a given landing point. */
 export function originFor(landing: Vec2, cell: Cell, pitch: number): Vec2 {
   return [landing[0] - (cell.i + 0.5) * pitch, landing[1] - (cell.j + 0.5) * pitch]
-}
-
-function atelier(): GardenDesign {
-  const pitch = 1.25, cols = 7, rows = 6
-  const origin: Vec2 = [-cols * pitch / 2, -rows * pitch / 2 + 0.6]
-  const rooms = [{ i: 3, j: 2, w: 2, h: 2 }, { i: 0, j: 0, w: 2, h: 2 }]
-  const solids = [{ i: 6, j: 3 }]
-  const entry = { i: 0, j: 5 }, exit = { i: 5, j: 0, side: 'south' as const }
-  const maze = lattice({ cols, rows, pitch, origin, seed: 'atelier-garden-v2', rooms, solids, entry, exits: [exit], straightness: 0.55 })
-  const floor = 0.95, height = 0.95
-  // Steps may not touch a merged room (its inner vertices carry no wall).
-  const insideRoom = (cell: Cell) => rooms.some(room => cell.i >= room.i && cell.i < room.i + room.w && cell.j >= room.j && cell.j < room.j + room.h)
-    || solids.some(solid => solid.i === cell.i && solid.j === cell.j)
-  const sills = routeSills(maze, maze.routes[0], [0.12, 0.26, 0.4, 0.54, 0.68, 0.82], insideRoom)
-  const fountain = maze.vertex(4, 3)
-  const spiralCenter = maze.vertex(1, 1)
-  const spiral = Array.from({ length: 160 }, (_, k) => {
-    const t = k / 159, a = Math.PI * 0.75 + t * Math.PI * 1.8, r = 0.14 + t * 0.58
-    return [spiralCenter[0] + Math.cos(a) * r, spiralCenter[1] + Math.sin(a) * r] as Vec2
-  })
-  const spout = maze.spout(exit)
-  const main: VesselSpec = {
-    name: 'porcelain-garden', floor, wallHeight: height, wallWidth: WALL, rimWidth: RIM,
-    outline: latticeRim(maze, 0.9),
-    walls: [...maze.walls, { points: spiral, width: 0.24 }],
-    islands: [...maze.islands, circle(fountain[0], fountain[1], 0.5)],
-    sills: sills.map((sill, k) => ({ points: sill.points, crest: 0.56 - 0.08 * k, wheel: k % 2 === 1 })),
-    spouts: [{ ...spout, width: 0.62, crest: 0.56 - 0.08 * sills.length, length: TAIL_SPOUT_LENGTH, device: 'tipper' }],
-    floors: sills.map((sill, k) => ({ seed: maze.center(sill.downstream), offset: -0.1 * (k + 1) })),
-    planters: [maze.center({ i: 6, j: 3 })],
-  }
-  const { x0, y0, x1, y1 } = maze.bounds
-  return {
-    id: 'atelier',
-    vessels: [main, ...machineTail(spout, RIM, { side: 1, turns: 2 })],
-    source: source(maze.center(entry), [0, 1.95], floor + height + 0.3),
-    plants: [
-      { kind: 'olive', at: [x0 - 1.2, y1 - 0.4], scale: 1.89 },
-      { kind: 'rosemary', at: [x1 + 1.0, y0 + 1.4], scale: 1.59 },
-      { kind: 'stones', at: [x0 - 1.0, y0 + 0.6], scale: 1.1 },
-      { kind: 'fern', at: [x1 + 0.9, y1 - 0.5], scale: 1.45 },
-    ],
-  }
-}
-
-function cascade(): GardenDesign {
-  const pitch = 1.1, cols = 4, rows = 3, length = 0.45
-  const floors = [3.1, 2.0, 0.76]
-  const exits = [3, 0, 3]
-  const vessels: VesselSpec[] = []
-  let landing: Vec2 = [-0.8, 3.4]
-  let firstLanding: Vec2 = landing
-  let spout: { at: Vec2; direction: Vec2 } = { at: [0, 0], direction: [0, -1] }
-  for (let level = 0; level < 3; level++) {
-    const entry = { i: level === 1 ? 1 : 2, j: rows - 1 }
-    const origin = originFor(landing, entry, pitch)
-    const exit = { i: exits[level], j: 0, side: 'south' as const }
-    const maze = lattice({ cols, rows, pitch, origin, seed: `cascade-level-${level}`, entry, exits: [exit], straightness: 0.35 })
-    spout = maze.spout(exit)
-    const sills = routeSills(maze, maze.routes[0], [0.34, 0.67], () => false)
-    vessels.push({
-      name: `cascade-basin-${level}`, floor: floors[level], wallHeight: 0.88, wallWidth: 0.32, rimWidth: RIM,
-      outline: latticeRim(maze, 0.75), walls: maze.walls, islands: [],
-      sills: sills.map((sill, k) => ({ points: sill.points, crest: 0.2 - 0.07 * k, wheel: k === 0 })),
-      // Two tipping tubes relay the water down; the last fall turns a wheel.
-      spouts: [{ ...spout, width: 0.78, crest: 0.2 - 0.07 * sills.length, length: level < 2 ? length : TAIL_SPOUT_LENGTH, device: level < 2 ? 'tipper' : 'wheel' }],
-      floors: sills.map(sill => ({ seed: maze.center(sill.downstream), offset: -0.1 })),
-      planters: [],
-    })
-    if (level === 0) firstLanding = maze.center(entry)
-    landing = spoutLanding(spout, RIM, length)
-  }
-  vessels.push(...machineTail(spout, RIM, { side: 1 }))
-  return {
-    id: 'cascade', vessels, source: source(firstLanding, [0, 1.85], floors[0] + 0.88 + 0.3, 0.42),
-    plants: [
-      { kind: 'olive', at: [-4.2, 2.6], scale: 1.81 },
-      { kind: 'rosemary', at: [3.9, -1.4], scale: 1.52 },
-      { kind: 'stones', at: [3.6, 3.4], scale: 1.0 },
-      { kind: 'fern', at: [-4.1, -4.4], scale: 1.38 },
-    ],
-  }
-}
-
-function split(): GardenDesign {
-  const pitch = 1.0, length = 0.47
-  const top = lattice({ cols: 5, rows: 3, pitch, origin: [-2.5, 1.5], seed: 'twin-top', entry: { i: 2, j: 2 },
-    exits: [{ i: 0, j: 0, side: 'west' }, { i: 4, j: 0, side: 'east' }], rooms: [{ i: 1, j: 1, w: 3, h: 1 }], straightness: 0.3 })
-  const topFloor = 2.5
-  const topSpouts = [top.spout({ i: 0, j: 0, side: 'west' }), top.spout({ i: 4, j: 0, side: 'east' })]
-  const vessels: VesselSpec[] = [{
-    name: 'twin-upper', floor: topFloor, wallHeight: 0.72, wallWidth: 0.32, rimWidth: RIM,
-    outline: latticeRim(top, 0.8), walls: top.walls, islands: [], sills: [],
-    spouts: topSpouts.map(spout => ({ ...spout, width: 0.5, crest: 0.18, length, device: 'wheel' as const })),
-    floors: [], planters: [],
-  }]
-  const sideFloor = 1.6
-  const sideSpouts: { at: Vec2; direction: Vec2 }[] = []
-  topSpouts.forEach((topSpout, k) => {
-    const west = k === 0
-    const cols = 3, rows = 4
-    const entry = { i: west ? cols - 1 : 0, j: rows - 1 }
-    const exit = { i: west ? cols - 1 : 0, j: 0, side: 'south' as const }
-    const maze = lattice({ cols, rows, pitch, origin: originFor(spoutLanding(topSpout, RIM, length), entry, pitch),
-      seed: `twin-side-${k}`, entry, exits: [exit], straightness: 0.4 })
-    const spout = maze.spout(exit)
-    sideSpouts.push(spout)
-    const sills = routeSills(maze, maze.routes[0], [0.34, 0.67], () => false)
-    vessels.push({
-      name: `twin-${west ? 'west' : 'east'}`, floor: sideFloor, wallHeight: 0.78, wallWidth: 0.32, rimWidth: RIM,
-      outline: latticeRim(maze, 0.7), walls: maze.walls, islands: [],
-      sills: sills.map((sill, k) => ({ points: sill.points, crest: 0.34 - 0.08 * k, wheel: k === 1 })),
-      spouts: [{ ...spout, width: 0.5, crest: 0.34 - 0.08 * sills.length, length, device: 'tipper' }],
-      floors: sills.map(sill => ({ seed: maze.center(sill.downstream), offset: -0.1 })), planters: [],
-    })
-  })
-  // The confluence receives both side spouts in its two end columns.
-  const [westLanding, eastLanding] = sideSpouts.map(spout => spoutLanding(spout, RIM, length))
-  const lowCols = 7, lowPitch = (eastLanding[0] - westLanding[0]) / (lowCols - 1)
-  const lowEntry = { i: 0, j: 1 }, lowExit = { i: 3, j: 0, side: 'south' as const }
-  const low = lattice({ cols: lowCols, rows: 2, pitch: lowPitch, origin: originFor(westLanding, lowEntry, lowPitch), seed: 'twin-low',
-    entry: lowEntry, exits: [lowExit, { i: lowCols - 1, j: 1, side: 'east' }], straightness: 0.7 })
-  const lowSpout = low.spout(lowExit)
-  vessels.push({
-    name: 'twin-confluence', floor: 0.6, wallHeight: 0.72, wallWidth: 0.32, rimWidth: RIM,
-    outline: latticeRim(low, 0.7), walls: low.walls, islands: [], sills: [],
-    spouts: [{ ...lowSpout, width: 0.8, crest: 0.18, length: TAIL_SPOUT_LENGTH, device: 'wheel' }], floors: [], planters: [],
-  })
-  vessels.push(...machineTail(lowSpout, RIM, { side: 1, turns: 2 }))
-  return {
-    id: 'split', vessels,
-    source: source(top.center({ i: 2, j: 2 }), [0, 1.8], topFloor + 0.72 + 0.3, 0.42),
-    plants: [
-      { kind: 'olive', at: [-5.2, 3.6], scale: 1.59 },
-      { kind: 'olive', at: [5.3, 3.3], scale: 1.45 },
-      { kind: 'rosemary', at: [5.6, -3.4], scale: 1.45 },
-      { kind: 'stones', at: [-5.5, -3.4], scale: 1.0 },
-    ],
-  }
-}
-
-function serpentine(): GardenDesign {
-  // A ribbon: wavy walls leave alternate turns open. Each turn carries a
-  // weir, so the water steps down along one long channel, run by run.
-  const width = 8.6, runs = 5, runDepth = 1.22, step = 0.14
-  const x0 = -width / 2, y0 = -runs * runDepth / 2 + 0.35
-  const floor = 1.25
-  const wave = (x: number, k: number) => Math.sin((x - x0) / width * TAU * 1.5 + k * 0.9) * 0.17
-  const walls: Polyline[] = []
-  const sills: SillSpec[] = []
-  const floors: VesselSpec['floors'] = []
-  const gap = 1.05
-  // Run 0 is the southern (front) run; the water enters the northern run.
-  const runFloor = (run: number) => -step * (runs - 1 - run)
-  for (let k = 1; k < runs; k++) {
-    const openEast = (runs - k) % 2 === 1
-    const y = y0 + k * runDepth
-    const start = openEast ? x0 : x0 + gap, end = openEast ? x0 + width - gap : x0 + width
-    const points: Vec2[] = []
-    for (let s = 0; s <= 90; s++) {
-      const x = start + (end - start) * s / 90
-      points.push([x, y + wave(x, k)])
-    }
-    walls.push({ points })
-    const tipX = openEast ? end : start
-    const rimX = openEast ? x0 + width : x0
-    // Weir from the wall tip to the rim: run k spills into run k - 1.
-    sills.push({ points: [[tipX, y + wave(tipX, k)], [rimX, y + wave(tipX, k)]], crest: runFloor(k) + 0.3, wheel: true })
-    floors.push({ seed: [0, y - runDepth / 2], offset: runFloor(k - 1) })
-  }
-  const exitEast = runs % 2 === 0
-  const spout = { at: [exitEast ? x0 + width - 0.75 : x0 + 0.75, y0] as Vec2, direction: [0, -1] as Vec2 }
-  const main: VesselSpec = {
-    name: 'ribbon-rill', floor, wallHeight: 0.76, wallWidth: 0.32, rimWidth: RIM,
-    outline: roundedRect(0, y0 + runs * runDepth / 2, width, runs * runDepth, 0.85),
-    walls, islands: [], sills, spouts: [{ ...spout, width: 0.6, crest: runFloor(0) + 0.3, length: TAIL_SPOUT_LENGTH, device: 'tipper' }],
-    floors, planters: [],
-  }
-  const landing: Vec2 = [(runs - 1) % 2 === 0 ? x0 + 0.62 : x0 + width - 0.62, y0 + runs * runDepth - runDepth / 2]
-  return {
-    id: 'serpentine',
-    vessels: [main, ...machineTail(spout, RIM, { side: -1 })],
-    source: source(landing, [0, 1.85], floor + 0.76 + 0.3),
-    plants: [
-      { kind: 'olive', at: [-5.6, 2.6], scale: 1.74 },
-      { kind: 'rosemary', at: [5.5, 1.2], scale: 1.59 },
-      { kind: 'fern', at: [5.3, -2.6], scale: 1.45 },
-      { kind: 'stones', at: [-5.4, -2.2], scale: 1.1 },
-    ],
-  }
-}
-
-function waterGarden(): GardenDesign {
-  // Concentric labyrinth. A central column pours into the inner ring; each
-  // ring wall has one weir gap, and a radial baffle beside it sends the
-  // water the long way round before it can step outward.
-  const cx = 0, cy = 0.5, floor = 0.95
-  const radii = [1.38, 2.3, 3.22]
-  const rim = 4.25
-  const gapAngles = [-Math.PI / 2 + 0.1, Math.PI / 2 + 0.25, -Math.PI / 2 - 0.35]
-  const gapHalf = [0.3, 0.2, 0.15]
-  const walls: Polyline[] = []
-  const sills: SillSpec[] = []
-  const floors: VesselSpec['floors'] = []
-  radii.forEach((r, k) => {
-    const g = gapAngles[k], h = gapHalf[k]
-    walls.push({ points: arc(cx, cy, r, g + h, g + TAU - h) })
-    sills.push({ points: arc(cx, cy, r, g - h - 0.05, g + h + 0.05), crest: 0.4 - 0.1 * k, wheel: true })
-    const outer = k + 1 < radii.length ? radii[k + 1] : rim
-    const b = g - h - 0.32
-    walls.push({ points: [[cx + Math.cos(b) * r, cy + Math.sin(b) * r], [cx + Math.cos(b) * outer, cy + Math.sin(b) * outer]] })
-    const mid = (r + outer) / 2
-    floors.push({ seed: [cx + Math.cos(g + 1.6) * mid, cy + Math.sin(g + 1.6) * mid], offset: -0.1 * (k + 1) })
-  })
-  // Inner baffle: the column pours just above it, so the inner ring flows
-  // counter-clockwise all the way round to its weir.
-  walls.push({ points: [[cx + 0.6, cy], [cx + radii[0], cy]] })
-  const spoutAngle = -Math.PI / 2 + 0.55
-  const spout = { at: [cx + Math.cos(spoutAngle) * rim, cy + Math.sin(spoutAngle) * rim] as Vec2, direction: [Math.cos(spoutAngle), Math.sin(spoutAngle)] as Vec2 }
-  const main: VesselSpec = {
-    name: 'ring-garden', floor, wallHeight: 0.8, wallWidth: 0.32, rimWidth: 0.55,
-    outline: circle(cx, cy, rim, 220), walls,
-    islands: [circle(cx, cy, 0.55, 64)],
-    sills, spouts: [{ ...spout, width: 0.6, crest: 0.04, length: TAIL_SPOUT_LENGTH, device: 'tipper' }], floors, planters: [],
-  }
-  const landing: Vec2 = [cx + 0.98, cy + 0.42]
-  return {
-    id: 'garden',
-    vessels: [main, ...machineTail(spout, 0.55, { side: 1, noriaRadius: 1.7 })],
-    source: { tower: [cx, cy], lip: towards(landing, [cx, cy], SOURCE_THROW), lipZ: floor + 0.8 + 0.35, width: 0.34, round: true },
-    plants: [
-      { kind: 'olive', at: [-4.6, 4.0], scale: 1.81 },
-      { kind: 'rosemary', at: [-4.9, -2.6], scale: 1.59 },
-      { kind: 'fern', at: [4.8, 3.2], scale: 1.45 },
-      { kind: 'stones', at: [4.4, -3.8], scale: 1.0 },
-    ],
-  }
 }
 
 /** Companion planting: low shrubs and pebbles beside each authored accent. */
@@ -833,17 +603,4 @@ export function withCompanions(build: () => GardenDesign): () => GardenDesign {
     design.plants.push(...extra)
     return design
   }
-}
-
-const builders: Record<GardenId, () => GardenDesign> = {
-  atelier: withCompanions(atelier), cascade: withCompanions(cascade), split: withCompanions(split),
-  serpentine: withCompanions(serpentine), garden: withCompanions(waterGarden),
-}
-
-export const GARDEN_IDS = Object.keys(builders) as GardenId[]
-
-export function createGardenDesign(id: GardenId): GardenDesign {
-  const builder = builders[id]
-  if (!builder) throw new RangeError(`Unknown water garden: ${id}`)
-  return builder()
 }

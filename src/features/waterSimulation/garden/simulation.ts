@@ -4,10 +4,11 @@ import type { Edge, GardenLayout } from './layout'
 import { gardenField, FAR, type GardenField } from './flowField'
 import { FloaterWorld, type FloaterKind, type Rapier } from './physics/floaters'
 import { buildGardenSolids } from './geometry'
+import { gardenTerrain } from './landscape'
 import { PhysicsWorld, SOURCE_FLOW, TICK, NORIA_POTS } from './physics/world'
 import { DRY } from './physics/shallowWater'
 import { ScrewLift } from './physics/machines'
-import { NO_WATER, surfacePlan, type SurfaceGrid } from './physics/surface'
+import { NO_WATER, SURFACE_REACH, surfacePlan, type SurfaceGrid, type SurfacePlan } from './physics/surface'
 
 /** Rectangular weir coefficient, Q = C·w·h^1.5 (SI), for reference and rendering. */
 export const WEIR_COEFFICIENT = 1.705
@@ -50,7 +51,8 @@ export interface GardenState {
   /**
    * The simulated water as a plan texture over the garden field: RGBA per
    * texel = surface height (absolute), depth, and velocity (x, y). Texels
-   * without water carry their neighbours' surface so it runs on under walls.
+   * without water (depth 0) carry their neighbours' surface and velocity, so
+   * both run on under walls and over dry edges.
    */
   readonly surface: Float32Array
   /** The beds the water runs over, absolute height per texel (static). */
@@ -59,7 +61,17 @@ export interface GardenState {
   readonly surfaceGrid: SurfaceGrid
   /** Floating bodies (Rapier): x, y, z, qx, qy, qz, qw, kind per body. */
   readonly floaters: Float32Array
+  /** Per sluice gate: opening under the blade (m), load of its bucket (0–1), flow under and flow over the blade (m³/s). */
+  readonly gates: Float32Array
+  /** Lean of every domino (rad, downstream), run after run. */
+  readonly tiles: Float32Array
+  /** Per tipping vessel: swing (rad) and the water in its first and second tray (m³). */
+  readonly scoops: Float32Array
 }
+
+/** Numbers per gate and per tipping vessel in the state. */
+export const GATE_STATE = 4
+export const SCOOP_STATE = 3
 
 export { NO_WATER, type SurfaceGrid } from './physics/surface'
 
@@ -100,14 +112,17 @@ export class GardenSimulation {
   private readonly totalArea: number
   private readonly surface: Float32Array
   private readonly bed: Float32Array
-  private readonly surfaceGrid: SurfaceGrid
-  /** Per texel: owning domain (or -1) and its cell. */
-  private readonly texelDomain: Int16Array
-  private readonly texelCell: Int32Array
+  private readonly plan: SurfacePlan
+  /** Per texel: passes from the water it carries (0: wet, 255: none), and the ones still without. */
+  private readonly reached: Uint8Array
+  private readonly dry: Int32Array
   private accumulator = 0
   /** Rigid bodies riding the water (Rapier), once enabled. */
   private floaterWorld: FloaterWorld | null = null
   private floaterClock = 0
+  private readonly gates: Float32Array
+  private readonly tiles: Float32Array
+  private readonly scoops: Float32Array
   private readonly deviceTipper: Float32Array
   private readonly deviceWheel: Float32Array
 
@@ -132,45 +147,56 @@ export class GardenSimulation {
     this.deviceWheel = new Float32Array(layout.wheels.length)
     this.noriaAngles = new Float32Array(layout.lifts.length)
     this.noriaPots = new Float32Array(layout.lifts.length * NORIA_POTS)
+    this.gates = new Float32Array(layout.gates.length * GATE_STATE)
+    this.tiles = new Float32Array(layout.tiles.reduce((sum, run) => sum + run.at.length, 0))
+    this.scoops = new Float32Array(layout.scoops.length * SCOOP_STATE)
     const cells = grid.rows * grid.cols
     this.depth = new Float32Array(cells)
     this.velocity = new Float32Array(cells * 2)
     this.connections = new Uint8Array(cells).fill(255)
     this.totalArea = layout.pools.reduce((sum, pool) => sum + pool.area, 0)
     // Plan texture aligned with the physics grids (they share the field's origin).
-    const plan = surfacePlan(layout, this.world)
-    this.surfaceGrid = plan.grid
-    this.surface = new Float32Array(plan.grid.width * plan.grid.height * 4)
+    const plan = this.plan = surfacePlan(layout, this.world)
+    const texels = plan.grid.width * plan.grid.height
+    this.surface = new Float32Array(texels * 4)
+    for (let t = 0; t < texels; t++) this.surface[t * 4] = NO_WATER
+    this.reached = new Uint8Array(texels).fill(255)
+    this.dry = new Int32Array(plan.shore.length)
     this.bed = plan.bed
-    this.texelDomain = plan.texelDomain
-    this.texelCell = plan.texelCell
     this.fillSurface()
   }
 
   /** Write the simulated water into the plan texture. */
   private fillSurface(): void {
-    const { surface, texelDomain, texelCell, world } = this
-    const { width, height } = this.surfaceGrid
-    const count = width * height
-    for (let t = 0; t < count; t++) {
-      const d = texelDomain[t], o = t * 4
-      if (d < 0) { surface[o] = NO_WATER; surface[o + 1] = 0; surface[o + 2] = 0; surface[o + 3] = 0; continue }
-      const grid = world.domains[d].grid, c = texelCell[t], h = grid.h[c]
+    const { surface, plan, reached, world } = this
+    const { open, shore, texelDomain, texelCell } = plan, { width } = plan.grid
+    for (let k = 0; k < open.length; k++) {
+      const t = open[k], o = t * 4, { grid } = world.domains[texelDomain[t]], c = texelCell[t], h = grid.h[c]
       if (h > DRY * 10) {
-        const [u, v] = grid.velocity(c)
-        surface[o] = grid.bed[c] + h; surface[o + 1] = h; surface[o + 2] = u; surface[o + 3] = v
-      } else { surface[o] = NO_WATER; surface[o + 1] = 0; surface[o + 2] = 0; surface[o + 3] = 0 }
+        surface[o] = grid.bed[c] + h; surface[o + 1] = h; surface[o + 2] = grid.velocityX(c); surface[o + 3] = grid.velocityY(c)
+        reached[t] = 0
+      } else { surface[o] = NO_WATER; surface[o + 1] = 0; reached[t] = 255 }
     }
-    // Carry the surface a few texels on under walls and over dry edges, so
-    // the water mesh meets its banks without dipping.
-    for (let pass = 0; pass < 3; pass++) {
-      for (let j = 1; j < height - 1; j++) for (let i = 1; i < width - 1; i++) {
-        const t = j * width + i, o = t * 4
-        if (surface[o + 1] > 0 || surface[o] > NO_WATER + 1) continue
-        let best = NO_WATER
-        for (const n of [t - 1, t + 1, t - width, t + width]) if (surface[n * 4] > best) best = surface[n * 4]
-        if (best > NO_WATER + 1) surface[o] = best - 1e-4
+    // Carry the surface and its current on under walls and over dry edges,
+    // one texel a pass, so the water mesh meets its banks without dipping.
+    let left = 0
+    for (let k = 0; k < shore.length; k++) if (texelDomain[shore[k]] < 0 || reached[shore[k]] > 0) this.dry[left++] = shore[k]
+    for (let k = 0; k < left; k++) { const t = this.dry[k], o = t * 4; reached[t] = 255; surface[o] = NO_WATER; surface[o + 2] = 0; surface[o + 3] = 0 }
+    for (let pass = 1; pass <= Math.round(SURFACE_REACH / plan.grid.cell); pass++) {
+      let still = 0
+      for (let k = 0; k < left; k++) {
+        const t = this.dry[k]
+        let from = -1, best = NO_WATER
+        if (reached[t - 1] < pass && surface[(t - 1) * 4] > best) { from = t - 1; best = surface[from * 4] }
+        if (reached[t + 1] < pass && surface[(t + 1) * 4] > best) { from = t + 1; best = surface[from * 4] }
+        if (reached[t - width] < pass && surface[(t - width) * 4] > best) { from = t - width; best = surface[from * 4] }
+        if (reached[t + width] < pass && surface[(t + width) * 4] > best) { from = t + width; best = surface[from * 4] }
+        if (from < 0) { this.dry[still++] = t; continue }
+        const o = t * 4
+        reached[t] = pass
+        surface[o] = best - 1e-4; surface[o + 2] = surface[from * 4 + 2]; surface[o + 3] = surface[from * 4 + 3]
       }
+      left = still
     }
   }
 
@@ -189,7 +215,7 @@ export class GardenSimulation {
       this.accumulator = Math.max(0, this.accumulator - TICK)
       if (this.floaterWorld && (this.floaterClock += TICK) >= FLOATER_TICK - 1e-9) {
         this.floaterClock -= FLOATER_TICK
-        this.stepFloaters(this.floaterWorld)
+        this.floaterWorld.step(FLOATER_TICK, this.world)
       }
     }
   }
@@ -197,32 +223,25 @@ export class GardenSimulation {
   /** Let rigid bodies ride this garden's water (Rapier must be loaded). */
   enableFloaters(rapier: Rapier): void {
     if (this.floaterWorld) return
-    const solids = buildGardenSolids(this.layout)
-    this.floaterWorld = new FloaterWorld(rapier, this.layout, [solids.walls, solids.beds, solids.trim])
+    const terrain = gardenTerrain(this.layout), solids = buildGardenSolids(this.layout, terrain.height)
+    this.floaterWorld = new FloaterWorld(rapier, this.layout, [solids.walls, solids.beds, solids.trim], terrain, () => this.floaterStart())
     for (const geometry of Object.values(solids)) geometry?.dispose()
   }
 
   get floatersEnabled(): boolean { return this.floaterWorld !== null }
 
-  /** Drop a floating body into the first pool, just under the source. */
-  dropFloater(kind: FloaterKind): void {
-    const world = this.floaterWorld
-    if (!world) return
-    const { source } = this.layout
-    const level = this.world.poolLevel(source.pool)
-    const pool = this.layout.pools[source.pool]
-    const z = Math.max(Number.isFinite(level) ? level : pool.floor, pool.floor) + 0.35
-    const jitter = () => (Math.random() - 0.5) * 0.3
-    world.drop(kind, source.landing[0] + jitter(), source.landing[1] + jitter(), z)
-  }
+  dropFloater(kind: FloaterKind): void { this.floaterWorld?.drop(kind) }
 
-  private stepFloaters(world: FloaterWorld): void {
-    this.world.tippers.forEach((tube, i) => { this.deviceTipper[i] = tube.angle })
-    this.layout.wheels.forEach((_, i) => {
-      const bucket = this.world.bucketWheels[i], paddle = this.world.paddleWheels[i]
-      this.deviceWheel[i] = bucket ? bucket.angle : -(paddle?.angle ?? 0)
-    })
-    world.step(FLOATER_TICK, this.world, this.deviceTipper, this.deviceWheel)
+  /** Above the first pool, just under the source, or where a sluice shuts that pool, over the seesaw. */
+  private floaterStart(): [number, number, number] {
+    const { source, pools, scoops } = this.layout, jitter = () => (Math.random() - 0.5) * 0.3
+    const seesaw = scoops.find(scoop => scoop.kind === 'seesaw')
+    if (seesaw) {
+      const [dx, dy] = seesaw.direction, along = (Math.random() < 0.5 ? -1 : 1) * 0.3 * seesaw.size, across = jitter()
+      return [seesaw.at[0] + dx * along - dy * across, seesaw.at[1] + dy * along + dx * across, seesaw.z + seesaw.size * 0.4 + 0.35]
+    }
+    const level = this.world.poolLevel(source.pool), { floor } = pools[source.pool]
+    return [source.landing[0] + jitter(), source.landing[1] + jitter(), Math.max(Number.isFinite(level) ? level : floor, floor) + 0.35]
   }
 
   reset(): void {
@@ -288,10 +307,17 @@ export class GardenSimulation {
       }
     })
     world.siphons.forEach((pipe, i) => { this.siphonPrimed[i] = pipe.primed ? 1 : 0 })
+    world.gates.forEach((gate, i) => {
+      this.gates.set([gate.lift, gate.volume / gate.capacity, world.gateFlow[i * 2], world.gateFlow[i * 2 + 1]], i * GATE_STATE)
+    })
+    layout.tiles.forEach((run, i) => this.tiles.set(world.tiles[i].angles, run.first))
+    world.scoops.forEach(({ angle, trays }, i) => {
+      this.scoops.set([angle, trays[0].volume, trays[1]?.volume ?? 0], i * SCOOP_STATE)
+    })
     stored = world.stored()
     this.fillSurface()
     let maxVelocity = 0
-    for (const domain of world.domains) for (const u of domain.grid.u) maxVelocity = Math.max(maxVelocity, Math.abs(u))
+    for (const domain of world.domains) maxVelocity = Math.max(maxVelocity, domain.grid.speed)
     const saturated = world.poolLevel(layout.source.pool) >= layout.pools[layout.source.pool].brim - 0.05
     return {
       rows: this.grid.rows, cols: this.grid.cols, depth: this.depth, velocity: this.velocity, connections: this.connections,
@@ -301,7 +327,8 @@ export class GardenSimulation {
         tipperAngles: this.tipperAngles, tipperLoads: this.tipperLoads, tipperPours: this.tipperPours,
         channelFlow: this.channelFlow, liftLoads: this.liftLoads, siphonPrimed: this.siphonPrimed,
         wheelAngles: this.wheelAngles, noriaAngles: this.noriaAngles, noriaPots: this.noriaPots,
-        surface: this.surface, bed: this.bed, surfaceGrid: this.surfaceGrid,
+        surface: this.surface, bed: this.bed, surfaceGrid: this.plan.grid,
+        gates: this.gates, tiles: this.tiles, scoops: this.scoops,
         floaters: this.floaterWorld ? this.floaterWorld.snapshot() : NO_FLOATERS,
       },
       diagnostics: {

@@ -17,8 +17,12 @@ export const TIPPER_REST = 0.35
 export const TIPPER_TIPPED = -0.5
 /** Bamboo node closing the water chamber, just on the mouth side of the pivot. */
 export const TIPPER_NODE = -0.04
-/** Mouth sits this far beyond the spout lip, where the jet comes down. */
-export const TIPPER_MOUTH_REACH = 0.16
+/**
+ * The raised mouth's centre sits this far beyond the spout lip. The slowest
+ * jet, about 0.36 m/s, travels some 7 cm on its way down to the mouth and a
+ * full one 20 cm: both pass between its rims.
+ */
+export const TIPPER_MOUTH_REACH = 0.1
 /** Mouth rim below the spout crest at rest. */
 export const TIPPER_MOUTH_DROP = 0.12
 /** Swing down, pour and swing back (s). */
@@ -46,12 +50,31 @@ export function tipperFrame(lipEnd: Vec2, direction: Vec2, crest: number): Tippe
 
 /**
  * A point on the tube at signed distance `s` from the pivot (negative towards
- * the mouth) for a tilt `angle` (positive lifts the mouth).
+ * the mouth) for a tilt `angle` (positive lifts the mouth), `lift` off its
+ * axis: square to it, so upwards and, with the mouth raised, towards the tail.
  */
 export function tipperPoint(frame: TipperFrame, s: number, angle: number, lift = 0): [number, number, number] {
-  const along = s * Math.cos(angle) - lift * Math.sin(angle)
+  const along = s * Math.cos(angle) + lift * Math.sin(angle)
   const up = -s * Math.sin(angle) + lift * Math.cos(angle)
   return [frame.pivot[0] + frame.direction[0] * along, frame.pivot[1] + frame.direction[1] * along, frame.pivotZ + up]
+}
+
+/**
+ * Share of the water off a spout that shoots into a tube's open mouth. The
+ * sheet leaves (x, y) level at `speed` along the tube, its surface at `z` and
+ * `depth` thick. Every layer of it falls on the same parabola, each from its
+ * own height: in go those that pass under the mouth's upper rim and over its
+ * lower one.
+ */
+export function mouthShare(frame: TipperFrame, angle: number, [x, y]: Vec2, z: number, depth: number, speed: number): number {
+  const [dx, dy] = frame.direction
+  // How far below the surface the layer lies that just touches a rim.
+  const layer = (rim: number) => {
+    const [px, py, pz] = tipperPoint(frame, -TIPPER_ARM, angle, rim), seconds = Math.max(0, (px - x) * dx + (py - y) * dy) / Math.max(0.05, speed)
+    return z - 9.81 / 2 * seconds * seconds - pz
+  }
+  const share = (Math.min(depth, layer(-TIPPER_RADIUS)) - Math.max(0, layer(TIPPER_RADIUS))) / Math.max(1e-4, depth)
+  return Math.min(1, Math.max(0, share))
 }
 
 /** Where the surge from a fully tipped tube comes down. */
@@ -73,10 +96,32 @@ export function spoutWheelRadius(crest: number, floor: number): number {
   return Math.max(0.14, Math.min(0.3, (crest - SPOUT_WHEEL_DROP - floor - 0.08) / 2))
 }
 
-export const SILL_WHEEL_RADIUS = 0.24
-/** Sill wheels ride this high above the crest (their paddles dip below it). */
-export const SILL_WHEEL_LIFT = 0.16
-export const WHEEL_PADDLES = 10
+/**
+ * A sill wheel's axle rests on the walls beside the gate, high enough for a
+ * duck to ride through between two paddles; the tips just clear the crest and
+ * dip into the sheet running over it.
+ */
+export const SILL_WHEEL_RADIUS = 0.45
+export const SILL_WHEEL_LIFT = SILL_WHEEL_RADIUS + 0.01
+/** The wheel stands over the gate, a little way down the fall. */
+export const SILL_WHEEL_REACH = 0.06
+const SPOUT_WHEEL_BUCKETS = 12
+const SILL_WHEEL_PADDLES = 7
+
+export function paddleCount(wheel: { overshot: boolean }): number {
+  return wheel.overshot ? SPOUT_WHEEL_BUCKETS : SILL_WHEEL_PADDLES
+}
+
+/** The gate's bucket hangs this far in front of the blade, under the end of its tongue. */
+export const GATE_BUCKET_REACH = 0.44
+/** How far the bucket's rim hangs under the top of the shut blade. */
+export const GATE_BUCKET_DROP = 0.09
+export const GATE_BUCKET_RADIUS = 0.17
+export const GATE_BUCKET_DEPTH = 0.27
+/** A domino: height, thickness, and its width as a share of the channel's. */
+export const TILE_HEIGHT = 0.34
+export const TILE_THICKNESS = 0.045
+export const TILE_SHARE = 0.68
 
 const smooth = (t: number) => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x) }
 
@@ -103,4 +148,19 @@ export function tipperAngle(phase: TipperPhase, t: number, fill: number): number
       return TIPPER_TIPPED + (TIPPER_REST - TIPPER_TIPPED) * smooth(x / 0.72) - knock
     }
   }
+}
+
+/** The point at arc length `s` along a path, and the way the path runs there (plan angle). */
+export function pointAlong(path: readonly (readonly [number, number, number])[], s: number): { x: number; y: number; z: number; heading: number } {
+  let from = 0
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i], length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    if (from + length >= s || i === path.length - 1) {
+      const t = Math.min(1, Math.max(0, (s - from) / Math.max(1e-6, length)))
+      return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, z: a[2] + (b[2] - a[2]) * t, heading: Math.atan2(b[1] - a[1], b[0] - a[0]) }
+    }
+    from += length
+  }
+  const [x, y, z] = path[0]
+  return { x, y, z, heading: 0 }
 }

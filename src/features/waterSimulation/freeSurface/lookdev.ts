@@ -5,9 +5,9 @@ export type WaterLight = 'daylight' | 'golden' | 'studio';
 /** The workspace belongs to the studio, not to the selected maze material. */
 export const STUDIO_BACKGROUND = '#ffffff';
 export const STUDIO_IVORY_BACKGROUND = '#fffdf9';
-/** 3D stage: warm courtyard sand and the haze it fades into. */
-export const STUDIO_SAND = '#d9c3a3';
-export const STUDIO_HAZE = '#efe5d6';
+/** 3D stage: pale stone under a clear sky, and the haze it fades into. */
+export const STUDIO_SAND = '#cbdade';
+export const STUDIO_HAZE = '#e2eff2';
 
 export interface WaterLook {
   theme: WaterTheme;
@@ -36,34 +36,46 @@ export interface WaterThemePalette {
   metalness: number;
 }
 
-// Keep the stored IDs stable while presenting distinct, bright ceramic colors.
+// Stored IDs stay as they are; each stands for a stone, by its body colour. The
+// basin sculpted from a 2D maze is still glazed: floor and roughness are its own.
 export const WATER_THEMES: readonly WaterThemePalette[] = [
   {
-    id: 'porcelain', label: '아이보리', color: '#f7f5f0', background: STUDIO_BACKGROUND,
-    floor: '#f7f5f0', wall: '#f7f5f0', wallSide: '#f7f5f0', slab: '#eee8dc',
-    edge: '#c5bba7', accent: '#00c8df', roughness: 0.16, metalness: 0,
+    id: 'porcelain', label: '백대리석', color: '#efe7d9', background: STUDIO_BACKGROUND,
+    floor: '#f7f5f0', wall: '#efe7d9', wallSide: '#ded2be', slab: '#cdbfa8',
+    edge: '#b19f83', accent: '#00c8df', roughness: 0.16, metalness: 0,
   },
   {
-    id: 'glacier', label: '스카이', color: '#30baff', background: STUDIO_BACKGROUND,
-    floor: '#effaff', wall: '#30baff', wallSide: '#159fe8', slab: '#1099e0',
-    edge: '#087dca', accent: '#00cde8', roughness: 0.13, metalness: 0.04,
+    id: 'glacier', label: '청석', color: '#dde3e2', background: STUDIO_BACKGROUND,
+    floor: '#eef1f1', wall: '#dde3e2', wallSide: '#c6cfcf', slab: '#b3bec0',
+    edge: '#93a1a5', accent: '#00cde8', roughness: 0.13, metalness: 0,
   },
   {
-    id: 'terrace', label: '코랄', color: '#ff7848', background: STUDIO_BACKGROUND,
-    floor: '#fff3eb', wall: '#ff7848', wallSide: '#f45c32', slab: '#ec572e',
-    edge: '#d94323', accent: '#00bed4', roughness: 0.22, metalness: 0,
+    id: 'terrace', label: '장미사암', color: '#ead0bc', background: STUDIO_BACKGROUND,
+    floor: '#f4e9de', wall: '#ead0bc', wallSide: '#d8b8a1', slab: '#c6a28a',
+    edge: '#a98069', accent: '#00bed4', roughness: 0.22, metalness: 0,
   },
   {
-    id: 'sage', label: '에메랄드', color: '#19d98b', background: STUDIO_BACKGROUND,
-    floor: '#effff6', wall: '#19d98b', wallSide: '#08bc70', slab: '#08b76c',
-    edge: '#009d5b', accent: '#00c5e8', roughness: 0.18, metalness: 0,
+    id: 'sage', label: '옥석', color: '#d3dbc8', background: STUDIO_BACKGROUND,
+    floor: '#eef0e9', wall: '#d3dbc8', wallSide: '#bcc8b2', slab: '#a9b79f',
+    edge: '#87997f', accent: '#00c5e8', roughness: 0.18, metalness: 0,
   },
   {
-    id: 'basalt', label: '코발트', color: '#397eff', background: STUDIO_BACKGROUND,
-    floor: '#f0f5ff', wall: '#397eff', wallSide: '#2365ed', slab: '#215ddd',
-    edge: '#194bc8', accent: '#00d4ec', roughness: 0.18, metalness: 0.02,
+    id: 'basalt', label: '점판암', color: '#77797a', background: STUDIO_BACKGROUND,
+    floor: '#eceded', wall: '#77797a', wallSide: '#626567', slab: '#54585a',
+    edge: '#414547', accent: '#00d4ec', roughness: 0.18, metalness: 0,
   },
 ];
+
+/** Walls stored from a former palette (glazed, then dull stone) take the stone that replaced them. */
+const FORMER_WALLS: Record<string, WaterTheme> = {
+  '#f7f5f0': 'porcelain', '#30baff': 'glacier', '#ff7848': 'terrace', '#19d98b': 'sage', '#397eff': 'basalt',
+  '#dccfb9': 'porcelain', '#b7b9b7': 'glacier', '#b69d88': 'terrace', '#9b9f93': 'sage', '#6b6b69': 'basalt',
+};
+
+function upgradeWallColor(color: string | null | undefined): string | null | undefined {
+  const former = color ? FORMER_WALLS[color.toLowerCase()] : undefined;
+  return former ? getWaterTheme(former).wall : color;
+}
 
 export const DEFAULT_WATER_LOOK: WaterLook = { theme: 'porcelain', light: 'daylight', wallHeight: 1, background2d: 'white' };
 
@@ -82,7 +94,7 @@ export function getWaterTheme(theme: WaterTheme): WaterThemePalette {
 
 export function normalizeWaterLook(next: Partial<WaterLook>, current: WaterLook = DEFAULT_WATER_LOOK): WaterLook {
   return {
-    ...(next.wallColor === null || /^#[0-9a-f]{6}$/i.test(next.wallColor ?? '') ? { wallColor: next.wallColor } : current.wallColor !== undefined ? { wallColor: current.wallColor } : {}),
+    ...(next.wallColor === null || /^#[0-9a-f]{6}$/i.test(next.wallColor ?? '') ? { wallColor: upgradeWallColor(next.wallColor) } : current.wallColor !== undefined ? { wallColor: current.wallColor } : {}),
     wallColor2d: /^#[0-9a-f]{6}$/i.test(next.wallColor2d ?? '') ? next.wallColor2d : current.wallColor2d ?? '#526b7a',
     gridColor2d: /^#[0-9a-f]{6}$/i.test(next.gridColor2d ?? '') ? next.gridColor2d : current.gridColor2d ?? '#dce3e8',
     ...(next.background2d || current.background2d ? { background2d: next.background2d === 'white' || next.background2d === 'material' ? next.background2d : current.background2d } : {}),

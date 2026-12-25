@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { displayOf, PostGovernor, sceneColorFor } from './post'
+import { GardenShadows } from './shadows'
 
 describe('garden post pipeline', () => {
   it('finds the scene colour that the grade shows as each page backdrop', () => {
-    for (const hex of ['#efe5d6', '#f0dcc4', '#ebe8e3', '#fafafa', '#20303a', '#4b7a3c']) {
+    for (const hex of ['#e2eff2', '#fce5d5', '#f3f4f5', '#fafafa', '#20303a', '#4b7a3c']) {
       for (const exposure of [1, 1.02]) {
         const display = new THREE.Color(hex)
         const scene = sceneColorFor(display, exposure)
@@ -38,5 +39,16 @@ describe('garden post pipeline', () => {
     for (let frame = 0; frame < 400; frame++) { now += 60; if (governor.frame(now)) drops++ }
     expect(drops).toBeGreaterThanOrEqual(1)
     expect(drops).toBeLessThanOrEqual(3)
+  })
+})
+
+describe('garden shadows', () => {
+  it('let every lit material switch to the light kernel without a rebuild', () => {
+    const shadows = new GardenShadows(), material = new THREE.MeshStandardMaterial()
+    shadows.apply(new THREE.Mesh(new THREE.BufferGeometry(), material))
+    const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '', fragmentShader: '#include <shadowmap_pars_fragment>' }
+    material.onBeforeCompile(shader as never, {} as THREE.WebGLRenderer)
+    expect(shader.fragmentShader).toContain('if (uSunSimple) return')
+    expect(shader.uniforms.uSunSimple).toBe(shadows.simple)
   })
 })

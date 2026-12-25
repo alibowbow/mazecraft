@@ -56,28 +56,35 @@ function segmentCentroid(w: number, r: number, area: number): number {
   return -(2 / 3) * c * Math.sqrt(c) / area
 }
 
-export function tubeWater(shape: TubeShape, angle: number, volume: number): TubeWater {
+/**
+ * The water in a tube at `angle`: its level surface, found by Newton's method
+ * on volume against height (the surface area is the derivative), kept inside
+ * a shrinking bracket. `guess` starts it near a surface known from before.
+ */
+export function tubeWater(shape: TubeShape, angle: number, volume: number, guess = NaN): TubeWater {
   const { arm, radius } = shape
   const node = shape.node ?? -0.03
   const cos = Math.cos(angle), sin = Math.sin(angle)
   const ds = (node + arm) / SLICES
   const axisZ = (s: number) => -s * sin
   const lip = axisZ(-arm) - radius * cos
-  const fill = (surface: number) => {
-    let total = 0
-    for (let k = 0; k < SLICES; k++) {
-      const s = -arm + (k + 0.5) * ds
-      total += segmentArea((surface - axisZ(s)) / cos, radius) * ds
-    }
-    return total
-  }
   let low = Math.min(axisZ(-arm), axisZ(node)) - radius, high = Math.max(axisZ(-arm), axisZ(node)) + radius
   if (volume <= 0) return { surface: low, torque: 0, inertia: 0, lip }
-  for (let n = 0; n < 40; n++) {
-    const mid = (low + high) / 2
-    if (fill(mid) < volume) low = mid; else high = mid
+  let surface = guess > low && guess < high ? guess : (low + high) / 2
+  for (let n = 0; n < 60; n++) {
+    let held = 0, chords = 0
+    for (let k = 0; k < SLICES; k++) {
+      const w = (surface - axisZ(-arm + (k + 0.5) * ds)) / cos
+      held += segmentArea(w, radius)
+      if (w > -radius && w < radius) chords += 2 * Math.sqrt(radius * radius - w * w)
+    }
+    const excess = held * ds - volume
+    if (Math.abs(excess) < 1e-12) break
+    if (excess > 0) high = surface; else low = surface
+    if (high - low < 1e-12) break
+    const next = surface - excess * cos / (chords * ds)
+    surface = next > low && next < high ? next : (low + high) / 2
   }
-  const surface = (low + high) / 2
   let torque = 0, inertia = 0
   for (let k = 0; k < SLICES; k++) {
     const s = -arm + (k + 0.5) * ds
@@ -104,7 +111,8 @@ export class TipperBody {
   readonly tipVolume: number
   /** Tube (with its tail plug) mass moment: m·s_c (kg·m, + on the tail side). */
   private readonly moment: number
-  private readonly inertia: number
+  readonly inertia: number
+  private surface = NaN
   /** Impact speed of the last knock on the stone (for sound and spray). */
   knock = 0
 
@@ -141,7 +149,8 @@ export class TipperBody {
     this.knock = 0
     const substeps = 4, h = dt / substeps
     for (let n = 0; n < substeps; n++) {
-      const water = tubeWater(this.shape, this.angle, this.volume)
+      const water = tubeWater(this.shape, this.angle, this.volume, this.surface)
+      this.surface = water.surface
       // Water over the mouth's lip pours out as over a weir.
       const head = water.surface - water.lip
       if (head > 0 && this.volume > 0) {
