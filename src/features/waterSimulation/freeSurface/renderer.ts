@@ -5,7 +5,7 @@ import { buildSolidMask, WATER_WALL_VISIBILITY } from './surfaceField'
 import { FreeSurfacePresentation3D, SURFACE_FIELD_PADDING, UPRIGHT_VIEW } from './presentation3d'
 import { GardenPresentation3D } from '../garden/presentation'
 import type { Listener } from '../garden/sound'
-import { GardenPost, initialPostTier, pinnedPostTier, PostGovernor, type PostTier } from '../garden/post'
+import { firstStep, GardenPost, initialPostTier, pinnedPostTier, PostGovernor, QUALITY_STEPS, type PostTier } from '../garden/post'
 import type { GardenSnapshot } from '../garden/simulation'
 import { gardenIdOf, type WaterSculpture } from '../garden'
 import { SurfaceTrackball } from './camera3d'
@@ -323,6 +323,8 @@ export class FreeSurfaceRenderer {
   /** Water gardens render through an HDR post pipeline, stepped down on slow devices. */
   private post: GardenPost | null = null
   private postTier: PostTier | null = null
+  /** Where the device stands on QUALITY_STEPS. */
+  private qualityStep = 0
   private readonly postGovernor = new PostGovernor()
   private basinSnapshot: BasinSnapshot | null = null
   private viewMode: 'free-surface' | 'surface-3d' = 'free-surface'
@@ -659,6 +661,22 @@ export class FreeSurfaceRenderer {
     if (this.disposed) return
     this.basinSnapshot = snapshot
     this.presentation3d?.setBasinSnapshot(snapshot)
+    this.describe(snapshot)
+    if (this.viewMode === 'surface-3d') this.draw()
+  }
+
+  private described = { at: -Infinity, time: Infinity }
+  private describing: ReturnType<typeof setTimeout> | undefined
+  /** State on the canvas element, for tests and tools: ten times a second is plenty. */
+  private describe(snapshot: BasinSnapshot, late = false): void {
+    clearTimeout(this.describing)
+    if (this.disposed) return
+    const now = performance.now(), wait = this.described.at + 100 - now
+    if (!late && wait > 0 && snapshot.diagnostics.time > this.described.time) {
+      this.describing = setTimeout(() => this.describe(snapshot, true), wait)
+      return
+    }
+    this.described = { at: now, time: snapshot.diagnostics.time }
     this.canvas.dataset.basinTime = String(snapshot.diagnostics.time)
     this.canvas.dataset.basinStoredVolume = String(snapshot.diagnostics.stored)
     this.canvas.dataset.basinInitialVolume = String(snapshot.initialStoredVolume)
@@ -675,7 +693,6 @@ export class FreeSurfaceRenderer {
       this.canvas.dataset.poolLevels = JSON.stringify(Array.from(state.levels, level => Math.round(level * 1e4) / 1e4))
       this.canvas.dataset.spillRates = JSON.stringify(Array.from(state.discharge, rate => Math.round(rate * 1e6) / 1e6))
     }
-    if (this.viewMode === 'surface-3d') this.draw()
   }
 
   setSurfaceStyle(style: SurfaceStyle): void {
@@ -873,10 +890,12 @@ export class FreeSurfaceRenderer {
     // The garden has no particle surface to filter, so its budget goes to
     // crisp basin edges on high-DPR tablets and phones instead.
     const garden = Boolean(gardenIdOf(this.sculpture))
-    const maxPixels = garden ? (this.quality === 'high' ? 3_200_000 : 2_000_000) : this.quality === 'high' ? 1_600_000 : 900_000
+    const step = QUALITY_STEPS[this.qualityStep]
+    const maxPixels = garden ? Math.min(step.pixels, this.quality === 'high' ? 3_200_000 : 2_000_000) : this.quality === 'high' ? 1_600_000 : 900_000
     const maxRatio = garden ? (this.quality === 'high' ? 2 : 1.5) : this.quality === 'high' ? 1.5 : 1
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxRatio,
-      Math.max(garden ? 1 : 0, Math.sqrt(maxPixels / (this.width * this.height)))))
+      // A garden goes below one pixel for one only on a device that keeps falling behind.
+      Math.max(garden ? (this.qualityStep >= 4 ? 0.75 : 1) : 0, Math.sqrt(maxPixels / (this.width * this.height)))))
     this.renderer.setSize(this.width, this.height, false)
     const ratio = this.renderer.getPixelRatio()
     const maxSize = this.quality === 'high' ? 1280 : 960
@@ -1064,17 +1083,25 @@ export class FreeSurfaceRenderer {
 
   /** Create the garden post pipeline at this device's tier (once). */
   private ensurePost(): void {
-    if (this.postTier === null) this.postTier = initialPostTier(this.renderer)
+    if (this.postTier === null) {
+      this.postTier = initialPostTier(this.renderer)
+      this.qualityStep = firstStep(this.postTier)
+      this.configureSize()
+    }
     if (!this.post && this.postTier > 0) this.post = new GardenPost(this.renderer, this.postTier as Exclude<PostTier, 0>)
     this.canvas.dataset.postTier = String(this.postTier)
   }
 
-  /** Frames keep running long: drop to the next cheaper tier. */
+  /** Frames keep running long: drop to the next cheaper step. */
   private stepDownPost(presentation: GardenPresentation3D): void {
-    if (!this.post || !this.postTier) return
+    if (!this.post || this.qualityStep >= QUALITY_STEPS.length - 1) return
+    const { tier } = QUALITY_STEPS[++this.qualityStep]
+    this.configureSize()
+    this.canvas.dataset.qualityStep = String(this.qualityStep)
+    if (tier === this.postTier) return
     this.post.dispose()
     this.post = null
-    this.postTier = (this.postTier - 1) as PostTier
+    this.postTier = tier
     this.ensurePost()
     presentation.setTier(this.postTier)
     // Without post the scene is tone mapped straight to the screen.

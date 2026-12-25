@@ -113,6 +113,7 @@ export class GardenPresentation3D {
   private readonly chain: ChainDevices
   private readonly channels: GardenChannels
   private shadowFrame = 0
+  private shadowEvery = 3
   /** Something has moved since the shadows were last drawn. */
   private shadowStale = false
   private readonly sun = new THREE.DirectionalLight(0xfff4e2, 3)
@@ -352,14 +353,14 @@ export class GardenPresentation3D {
   }
 
   /**
-   * Slow devices (tier 1 and below) get one small shadow kernel, and see the
-   * beds through the water in a picture of half the size: together most of
-   * what a frame costs.
+   * Slower devices get smaller shadow kernels (tier 1 and below a single
+   * fixed one), see the beds through the water in a smaller picture and
+   * redraw moving shadows less often: together most of what a frame costs.
    */
   setTier(tier: PostTier): void {
-    const light = tier <= 1
-    this.shadows.simple.value = light
-    this.renderer.transmissionResolutionScale = light ? 0.5 : 1
+    this.shadows.setDetail(tier <= 1 ? 'light' : tier === 2 ? 'medium' : 'fine')
+    this.renderer.transmissionResolutionScale = tier <= 1 ? 0.5 : tier === 2 ? 0.7 : 1
+    this.shadowEvery = tier === 3 ? 3 : 4
   }
 
   private applyBackdrop(): void {
@@ -431,7 +432,7 @@ export class GardenPresentation3D {
     // Moving machinery casts moving shadows: refresh them at a gentle rate,
     // but at once when time stands still (a restart, a toy dropped in a
     // pause), for no other snapshot may follow.
-    if (this.shadowStale && (++this.shadowFrame % 3 === 0 || (before && state.time <= before.time))) {
+    if (this.shadowStale && (++this.shadowFrame % this.shadowEvery === 0 || (before && state.time <= before.time))) {
       this.shadowStale = false
       this.sun.shadow.needsUpdate = true
       this.renderer.shadowMap.needsUpdate = true
@@ -445,7 +446,8 @@ export class GardenPresentation3D {
 
   /** Where the viewer hears the garden from: the middle of the view and its framed height. */
   listener(): Listener {
-    return { x: this.target.x, y: this.target.y, z: this.target.z, span: this.cinematic ? this.filmSpan : this.viewSize.y }
+    const axes = this.camera.matrixWorld.elements
+    return { x: this.target.x, y: this.target.y, z: this.target.z, span: this.cinematic ? this.filmSpan : this.viewSize.y, right: [axes[0], axes[1], axes[2]] }
   }
   private filmSpan = 6
 

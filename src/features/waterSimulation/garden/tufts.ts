@@ -220,9 +220,16 @@ export function tuftGroup(kind: TuftKind, x: number, y: number, ground: (x: numb
   })
 }
 
+/**
+ * Greenery is solid, but listed with the transparent things: it is then drawn
+ * once, after the water, and not again into the picture of the beds that the
+ * water bends, where nobody would miss it and every blade costs as much.
+ */
+export const AFTER_WATER = { transparent: true, forceSinglePass: true, blending: THREE.NoBlending } as const
+
 /** Leaves lit as one soft body, on both faces, with sunlight glowing through. */
 export function createTuftMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.72, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.75 })
+  const material = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.72, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.75, ...AFTER_WATER })
   material.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader
       // The normals describe the clump, not the blade: do not flip them for back faces.

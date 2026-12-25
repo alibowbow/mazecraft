@@ -352,6 +352,16 @@ export function initialPostTier(renderer: THREE.WebGLRenderer): PostTier {
   return coarse || (memory !== undefined && memory <= 4) ? 2 : 3
 }
 
+/** What a device is given to draw: a tier, and at most so many pixels. */
+export interface QualityStep { tier: PostTier; pixels: number }
+/** From the finest picture down; each step takes a good third off the cost of a frame. */
+export const QUALITY_STEPS: readonly QualityStep[] = [
+  { tier: 3, pixels: 3_200_000 }, { tier: 2, pixels: 1_900_000 }, { tier: 2, pixels: 1_250_000 },
+  { tier: 1, pixels: 1_100_000 }, { tier: 1, pixels: 750_000 }, { tier: 0, pixels: 600_000 },
+]
+/** The step a device of this tier starts on. */
+export const firstStep = (tier: PostTier): number => QUALITY_STEPS.findIndex(step => step.tier === tier)
+
 /** A tier pinned from the address bar (?post=0…3); it then never adapts. */
 export function pinnedPostTier(): PostTier | null {
   if (typeof location === 'undefined') return null
@@ -575,13 +585,17 @@ export class GardenPost {
 }
 
 /**
- * Watches frame pacing while the garden animates and steps the tier down
+ * Watches frame pacing while the garden animates and steps the quality down
  * when frames keep running long. Idle gaps (paused, hidden tab) are ignored.
+ * A step that gains nothing shows that the pace is set elsewhere (a screen
+ * held at 30 Hz to save power): from then on only a crawl counts as slow.
  */
 export class PostGovernor {
   private last = 0
   private average = 16
   private slow = 0
+  private limit = 23
+  private before = Infinity
 
   /** Record a drawn frame; returns true when the tier should step down. */
   frame(now: number): boolean {
@@ -589,11 +603,14 @@ export class PostGovernor {
     this.last = now
     if (interval <= 0 || interval > 1000) return false
     this.average += (interval - this.average) * 0.08
-    // Well past 30 fps for a sustained stretch (sooner when very slow).
-    if (this.average > 42) this.slow += this.average > 90 ? 4 : 1
+    // Well short of 60 fps for a sustained stretch (sooner when very slow).
+    if (this.average > this.limit) this.slow += this.average > 90 ? 4 : 1
     else this.slow = Math.max(0, this.slow - 2)
     if (this.slow < 150) return false
+    if (this.average > this.before * 0.92) this.limit = 42
     this.slow = 0
+    if (this.average <= this.limit) return false
+    this.before = this.average
     this.average = 16
     return true
   }

@@ -27,6 +27,17 @@ describe('water machinery', () => {
     expect(rim).toBeLessThan(1.2)
   })
 
+  it('turns under falling water, and coasts to a stop without it', () => {
+    const noria = new NoriaWheel(1.85, 1.73, 0.24, 0.026, 18, 0.13, 0.85), dry = new Float64Array(18), dt = 1 / 120
+    for (let k = 0; k < 240; k++) noria.step(dt, dry, 0, 0)
+    expect(noria.speed).toBe(0)
+    // 40 L/s dropping a metre onto its floats, and no motor.
+    for (let k = 0; k < 1200; k++) noria.step(dt, dry, 0, 0, 1, 1000 * 0.04 * dt * 4 * 1.85)
+    expect(noria.speed).toBeGreaterThan(0.2)
+    for (let k = 0; k < 3600; k++) noria.step(dt, dry, 0, 0)
+    expect(noria.speed).toBeLessThan(0.02)
+  })
+
   it('lifts what its pots scoop, at a speed set by the motor and the load', () => {
     const noria = new NoriaWheel(1.85, 1.73, 0.24, 0.026, 18, 0.13, 0.85)
     const demand = new Float64Array(18)

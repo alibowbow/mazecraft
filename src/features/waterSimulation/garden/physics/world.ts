@@ -2,12 +2,12 @@ import type { Edge, GardenLayout } from '../layout'
 import { pathLength } from '../layout'
 import { rasterize, regionContains, type Region, type Vec2 } from '../polygon'
 import {
-  GATE_BUCKET_DEPTH, GATE_BUCKET_RADIUS, SPOUT_WHEEL_DROP, TILE_HEIGHT, TILE_SHARE, TIPPER_ARM, TIPPER_NODE, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, mouthShare, paddleCount, tipperPoint,
+  GATE_BUCKET_DEPTH, GATE_BUCKET_RADIUS, SPOUT_WHEEL_DROP, TILE_HEIGHT, TILE_SHARE, TIPPER_ARM, TIPPER_NODE, TIPPER_RADIUS, TIPPER_REST, TIPPER_TAIL, TIPPER_TIPPED, mouthShare, paddleCount, strikesNoria, tipperPoint,
 } from '../mechanics'
 import { GateBody, ScoopBody, TileRow, pailShape, seesawShape } from './chain'
 import { OpenChannel } from './channel'
 import { BucketWheel, NoriaWheel, PaddleWheel, ScrewLift, SiphonPipe } from './machines'
-import { DRY, G, OVERFALL, ShallowWaterGrid } from './shallowWater'
+import { DRY, G, OVERFALL, RHO, ShallowWaterGrid } from './shallowWater'
 import { TipperBody } from './tipper'
 
 /** Plan resolution of the basin grids (m): two field texels per cell. */
@@ -35,6 +35,8 @@ const SHEET = 0.8
 export const NORIA_POT = { inset: 0.12, depth: 0.24, width: 0.3, reach: 0.36 }
 export const NORIA_POTS = 18
 export const NORIA_SPILL = 0.13
+/** Seconds over which a noria feels the water arriving, and the flow that fully engages its motor (m³/s). */
+const FEED_MEMORY = 1.8, FEED_ENGAGES = 0.004
 /** Rim speed a noria's motor settles at under a full load (m/s). */
 export const NORIA_RIM_SPEED = 1.1
 /** Archimedes screws: flight pitch (m) and turning speed under load (rev/s). */
@@ -120,6 +122,10 @@ export class PhysicsWorld {
   /** Per lift: a noria wheel or an Archimedes screw. */
   readonly norias: (NoriaWheel | ScrewLift)[] = []
   readonly noriaIntakes: { domain: number; cells: Int32Array; trough: number; pourCell: number }[] = []
+  /** Per lift: water arriving in its sump (m³/s, smoothed), what came this tick (m³) and the blow of what fell on its floats (N·m·s). */
+  readonly liftFeeds: Float64Array
+  private readonly liftFed: Float64Array
+  private readonly liftBlows: Float64Array
   readonly siphons: SiphonPipe[] = []
   /** Sluice gates, domino rows and tipping vessels (see chain.ts). */
   readonly gates: GateBody[] = []
@@ -162,6 +168,9 @@ export class PhysicsWorld {
     this.rawFlow = new Float64Array(layout.edges.length)
     this.channelOf = new Int32Array(layout.edges.length).fill(-1)
     this.liftRates = new Float64Array(layout.lifts.length)
+    this.liftFeeds = new Float64Array(layout.lifts.length)
+    this.liftFed = new Float64Array(layout.lifts.length)
+    this.liftBlows = new Float64Array(layout.lifts.length)
     this.tipperPours = new Float64Array(layout.tippers.length)
     this.gateFlow = new Float64Array(layout.gates.length * 2)
     layout.vessels.forEach(vessel => this.domains.push(this.buildDomain(vessel.index, gx0, gy0)))
@@ -490,6 +499,7 @@ export class PhysicsWorld {
       this.addParcel(this.hitTime, -1 - this.hitScoop, x + vx * this.hitTime, y + vy * this.hitTime, vx, vy, volume, width, ax, ay)
       return
     }
+    if (this.norias.length && this.ontoNoria(x, y, z, vx, vy, volume)) return
     // Follow the arc no more than a cell at a time, until something stands
     // as high as the water has sunk, or a wall higher still turns it back.
     const stride = Math.min(0.05, this.dx / Math.max(1e-3, Math.hypot(vx, vy))), ground = Math.sqrt(2 * Math.max(0, z) / G) + stride
@@ -505,6 +515,28 @@ export class PhysicsWorld {
       if (fall <= time) { time = Math.max(fall, time - stride); break }
     }
     this.addParcel(time * slow, under, x + vx * time, y + vy * time, vx, vy, volume, width, ax, ay)
+  }
+
+  /**
+   * Water that falls on a noria's floats drives them down, rides them to the
+   * foot of the wheel and runs into the sump with it.
+   */
+  private ontoNoria(x: number, y: number, z: number, vx: number, vy: number, volume: number): boolean {
+    for (const lift of this.layout.lifts) {
+      const time = strikesNoria(lift, x, y, z, vx, vy)
+      if (time < 0) continue
+      const wheel = this.norias[lift.index] as NoriaWheel, [dx, dy] = lift.direction, R = lift.radius
+      const a = (x + vx * time - lift.center[0]) * dx + (y + vy * time - lift.center[1]) * dy, up = z - G / 2 * time * time - lift.hub
+      const arriving = ((vx * dx + vy * dy) * -up - G * time * a) / R, rim = wheel.speed * R
+      // The blow, then the weight of the water riding down on the floats.
+      const foot = lift.base + 0.25, ridden = Math.max(0, lift.hub + up - foot)
+      this.liftBlows[lift.index] += RHO * volume * (Math.max(0, arriving - rim) * 0.8 * R + G * ridden * 0.6 / Math.max(wheel.speed, 0.15))
+      const out = -Math.sqrt(Math.max(0, R * R - (lift.hub - foot) ** 2)), px = lift.center[0] + dx * out, py = lift.center[1] + dy * out
+      if (!this.surfaceBelow(px, py, foot + 0.3, -1)) continue
+      this.addParcel(time + ridden / Math.max(0.6, rim), this.hitDomain, px, py, dx * Math.max(0.5, rim), dy * Math.max(0.5, rim), volume, lift.width * SHEET, -dy, dx)
+      return true
+    }
+    return false
   }
 
   private addParcel(delay: number, domain: number, x: number, y: number, vx: number, vy: number, volume: number, width: number, ax: number, ay: number): void {
@@ -565,7 +597,10 @@ export class PhysicsWorld {
       const last = --this.parcelCount * PARCEL
       if (last !== p) for (let n = 0; n < PARCEL; n++) parcels[p + n] = parcels[last + n]
       if (domain < 0) this.catchInScoop(-1 - domain, x, y, vx, vy, volume, width, ax, ay)
-      else this.escaped += this.domains[domain].grid.deposit(x, y, volume, vx, vy, LANDING_BLUR, width, ax, ay)
+      else {
+        for (let i = 0; i < this.noriaIntakes.length; i++) if (this.noriaIntakes[i].domain === domain) this.liftFed[i] += volume
+        this.escaped += this.domains[domain].grid.deposit(x, y, volume, vx, vy, LANDING_BLUR, width, ax, ay)
+      }
     }
   }
 
@@ -770,14 +805,18 @@ export class PhysicsWorld {
   private runLift(i: number, dt: number): void {
     const lift = this.layout.lifts[i], lifter = this.norias[i], intake = this.noriaIntakes[i], { grid } = this.domains[intake.domain]
     const level = grid.surface(intake.cells), wet = level === level
-    if (!wet && lifter.speed === 0 && lifter.held() === 0) return
+    // Its floats feel the water that keeps coming, over the lulls between a tipping tube's surges.
+    this.liftFeeds[i] += (this.liftFed[i] / dt - this.liftFeeds[i]) * Math.min(1, dt / FEED_MEMORY)
+    const feed = this.liftFeeds[i], blow = this.liftBlows[i]
+    this.liftFed[i] = 0; this.liftBlows[i] = 0
+    if (!wet && blow === 0 && lifter.speed === 0 && lifter.held() === 0) return
     if (lifter instanceof ScrewLift) {
       const wanted = wet ? lifter.demand(dt, lift.hub, level) : 0
       lifter.step(dt, wanted > 0 ? grid.withdraw(intake.cells, wanted) : 0)
     } else {
       const wanted = wet ? lifter.demand(dt, lift.hub, level, this.scoop) : 0
       const taken = wanted > 0 ? grid.withdraw(intake.cells, wanted) : 0
-      lifter.step(dt, this.scoop, wanted > 0 ? taken / wanted : 0)
+      lifter.step(dt, this.scoop, wanted > 0 ? taken / wanted : 0, Math.min(1, feed / FEED_ENGAGES), 0.7 + 0.3 * Math.min(1.5, feed / SOURCE_FLOW), blow)
     }
     this.channels[intake.trough].add(intake.pourCell, lifter.poured)
     this.rawFlow[lift.edge] += lifter.poured / dt
@@ -885,7 +924,7 @@ export class PhysicsWorld {
     for (const noria of this.norias) noria.reset()
     for (const pipe of this.siphons) pipe.reset()
     this.parcelCount = 0
-    this.discharge.fill(0); this.rawFlow.fill(0); this.liftRates.fill(0); this.tipperPours.fill(0); this.gateFlow.fill(0);
+    this.discharge.fill(0); this.rawFlow.fill(0); this.liftRates.fill(0); this.liftFeeds.fill(0); this.liftFed.fill(0); this.liftBlows.fill(0); this.tipperPours.fill(0); this.gateFlow.fill(0);
     this.time = 0; this.injected = 0; this.drained = 0; this.escaped = 0; this.sourceRate = 0; this.drainRate = 0
   }
 }
