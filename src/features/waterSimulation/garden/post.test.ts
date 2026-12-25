@@ -5,7 +5,7 @@ import { GardenShadows } from './shadows'
 
 describe('garden post pipeline', () => {
   it('finds the scene colour that the grade shows as each page backdrop', () => {
-    for (const hex of ['#efe5d6', '#f0dcc4', '#ebe8e3', '#fafafa', '#20303a', '#4b7a3c']) {
+    for (const hex of ['#e2eff2', '#fce5d5', '#f3f4f5', '#fafafa', '#20303a', '#4b7a3c']) {
       for (const exposure of [1, 1.02]) {
         const display = new THREE.Color(hex)
         const scene = sceneColorFor(display, exposure)

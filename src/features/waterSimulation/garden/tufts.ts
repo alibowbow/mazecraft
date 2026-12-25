@@ -106,7 +106,7 @@ function grass(seed: number): THREE.BufferGeometry {
     const turn = (next() - 0.5) * 0.9
     const side = new THREE.Vector3(-Math.sin(azimuth + turn), Math.cos(azimuth + turn), 0)
     const wide = 0.0095 + next() * 0.005, tone = (next() - 0.5) * 0.06
-    leaves.leaf(spine, side, t => wide * Math.min(1, 0.55 + t * 2) * Math.pow(1 - t, 0.55) + 0.0012, tint('#566140', tone), tint('#b0b385', tone, (next() - 0.5) * 0.02),
+    leaves.leaf(spine, side, t => wide * Math.min(1, 0.55 + t * 2) * Math.pow(1 - t, 0.55) + 0.0012, tint('#5d8a48', tone), tint('#c6d690', tone, (next() - 0.5) * 0.02),
       new THREE.Vector3(dir.x * out * 0.8, dir.y * out * 0.8, 0.75).normalize())
   }
   return leaves.build()
@@ -121,7 +121,7 @@ function fern(seed: number): THREE.BufferGeometry {
     const reach = (inner ? 0.34 : 0.6) * (0.85 + next() * 0.28), tall = (inner ? 0.58 : 0.4) * (0.88 + next() * 0.24), tone = (next() - 0.5) * 0.04
     const at = (t: number) => new THREE.Vector3(0, 0, 0.02 + tall * (1.9 * t - 1.45 * t * t)).addScaledVector(dir, reach * Math.pow(t, 1.15))
     const soft = new THREE.Vector3(dir.x * 0.5, dir.y * 0.5, 0.85).normalize()
-    const root = tint('#48593a', tone), tip = tint('#8c9b68', tone)
+    const root = tint('#47783f', tone), tip = tint('#93bd6c', tone)
     leaves.leaf(Array.from({ length: 9 }, (_, k) => at(k / 8)), side, t => 0.009 * (1 - t) + 0.002, root, tip, soft)
     for (let n = 1; n <= nodes; n++) {
       const t = n / (nodes + 0.6), base = at(t), tangent = at(Math.min(1, t + 0.04)).sub(at(t - 0.04)).normalize()
@@ -143,7 +143,7 @@ function shrub(seed: number): THREE.BufferGeometry {
   const next = random(seed), leaves = new LeafBuilder(), count = 300
   const [a, b, c] = [next() * 6.28, next() * 6.28, next() * 6.28]
   const swell = (azimuth: number, rise: number) => 1 + 0.07 * Math.sin(azimuth * 2 + a) + 0.05 * Math.sin(azimuth * 3 + b) + 0.05 * Math.sin(rise * 5 + c)
-  leaves.lump(new THREE.Vector3(0, 0, 0.17), new THREE.Vector3(0.36, 0.36, 0.27), tint('#33472f', 0), 3)
+  leaves.lump(new THREE.Vector3(0, 0, 0.17), new THREE.Vector3(0.36, 0.36, 0.27), tint('#356240', 0), 3)
   for (let i = 0; i < count; i++) {
     const rise = 1 - (i + 0.5) / count * 1.12, azimuth = i * GOLDEN, ring = Math.sqrt(Math.max(0, 1 - rise * rise)), r = swell(azimuth, rise)
     const outward = new THREE.Vector3(Math.cos(azimuth) * ring, Math.sin(azimuth) * ring, rise)
@@ -152,24 +152,24 @@ function shrub(seed: number): THREE.BufferGeometry {
     const side = new THREE.Vector3().crossVectors(heading, new THREE.Vector3(next() - 0.5, next() - 0.5, next() + 0.2)).normalize()
     const long = 0.075 + next() * 0.04, tone = (next() - 0.5) * 0.06
     leaves.leaf([0, 0.5, 1].map(t => foot.clone().addScaledVector(heading, long * t - 0.015)), side, t => 0.02 * Math.sin(Math.PI * (0.2 + t * 0.78)) + 0.001,
-      tint('#4d6644', tone), tint('#8ba077', tone), outward, 0.8, 0.1)
+      tint('#437a4a', tone), tint('#95c07f', tone), outward, 0.8, 0.1)
   }
   return leaves.build()
 }
 
 /** A low cushion of leaves carrying small round blossoms. */
 function flowers(seed: number): THREE.BufferGeometry {
-  const next = random(seed), leaves = new LeafBuilder(), count = 90
+  const next = random(seed), leaves = new LeafBuilder(), count = 56
   for (let i = 0; i < count; i++) {
     const out = Math.sqrt((i + 0.5) / count), azimuth = i * GOLDEN, dir = new THREE.Vector3(Math.cos(azimuth), Math.sin(azimuth), 0)
     const top = 0.17 * (1 - out * out * 0.7), side = new THREE.Vector3(-dir.y, dir.x, 0), long = 0.11 + next() * 0.05, tone = (next() - 0.5) * 0.05
     const foot = dir.clone().multiplyScalar(out * 0.34).setZ(top * 0.35)
-    const spine = [0, 0.33, 0.66, 1].map(t => foot.clone().addScaledVector(dir, long * t * 0.8).add(new THREE.Vector3(0, 0, top * (1.2 * t - 0.75 * t * t))))
-    leaves.leaf(spine, side, t => 0.03 * Math.sin(Math.PI * (0.18 + t * 0.8)) + 0.001, tint('#4d5e40', tone), tint('#93a274', tone), new THREE.Vector3(dir.x * out * 0.7, dir.y * out * 0.7, 0.8).normalize())
+    const spine = [0, 0.5, 1].map(t => foot.clone().addScaledVector(dir, long * t * 0.8).add(new THREE.Vector3(0, 0, top * (1.2 * t - 0.75 * t * t))))
+    leaves.leaf(spine, side, t => 0.038 * Math.sin(Math.PI * (0.18 + t * 0.8)) + 0.001, tint('#48803f', tone), tint('#93c06c', tone), new THREE.Vector3(dir.x * out * 0.7, dir.y * out * 0.7, 0.8).normalize())
   }
-  const petals = ['#f7f4ee', '#f7f4ee', '#cdbfe6', '#e6dcf2'], blooms = 26
+  const petals = ['#fff8ee', '#ffb3c6', '#b59cf0', '#ffd766'], blooms = 26
   for (let i = 0; i < blooms; i++) {
-    const out = Math.sqrt((i + 0.4) / blooms), azimuth = i * GOLDEN + 1.1, size = 0.03 + next() * 0.014
+    const out = Math.sqrt((i + 0.4) / blooms), azimuth = i * GOLDEN + 1.1, size = 0.04 + next() * 0.018
     const center = new THREE.Vector3(Math.cos(azimuth) * out * 0.36, Math.sin(azimuth) * out * 0.36, 0.2 - 0.09 * out * out + next() * 0.035)
     const facing = new THREE.Vector3(center.x * 0.9, center.y * 0.9, 1).normalize(), color = new THREE.Color(petals[Math.floor(next() * petals.length)])
     const u = new THREE.Vector3(1, 0, 0).cross(facing).normalize(), v = facing.clone().cross(u), start = next() * 6.28

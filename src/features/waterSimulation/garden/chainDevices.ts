@@ -142,8 +142,8 @@ export class ChainDevices {
   private readonly pips: { mesh: THREE.InstancedMesh; tile: number[]; local: THREE.Matrix4[] } | null = null
   private readonly hinges: THREE.Matrix4[] = []
   private readonly leans: Float32Array
-  private readonly teak = createWoodMaterial('#b08f69', '#6d4e36', 95, { roughness: 0.55 })
-  private readonly copper = createAgedMaterial('#bd9479', '#a07860', { metalness: 1, roughness: 0.36, side: THREE.DoubleSide })
+  private readonly teak = createWoodMaterial('#cba375', '#8d6443', 95, { roughness: 0.55 })
+  private readonly copper = createAgedMaterial('#eba27a', '#c47c56', { metalness: 1, roughness: 0.36, side: THREE.DoubleSide })
   private readonly rope = writeHeight(new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.95 }))
 
   constructor(private readonly layout: GardenLayout, private readonly stone: THREE.Material, private readonly brass: THREE.Material, private readonly water: THREE.Material) {
@@ -395,7 +395,7 @@ export class ChainDevices {
       this.group.add(mesh)
       return mesh
     }
-    const marble = createAgedMaterial('#ece6da', '#cdc4b4', { roughness: 0.46 })
+    const marble = createAgedMaterial('#fbf7ee', '#e2dacb', { roughness: 0.46 })
     const ink = writeHeight(new THREE.MeshStandardMaterial({ color: 0x2f2b27, roughness: 0.55 }))
     this.materials.push(marble, ink)
     const slab = new THREE.Shape(), r = 0.03, w = width / 2 - 0.006

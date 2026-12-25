@@ -340,7 +340,7 @@ const STONE_GLSL = /* glsl */ `
     // Level cuts lie along the layers: clouds and drawn-out wisps.
     float cloud = gardenSwell(p * 3.3 + 17.0).x - 0.5;
     float wisp = smoothstep(0.5, 0.85, gardenSwell(vec3(p.x * 2.2 + fold * 1.4, p.y * 9.0 - fold * 2.0, p.z * 3.0)).x);
-    vec3 tone = mix(vec3(1.05), uVein, clamp(strata * 0.55 + wisp * 0.16, 0.0, 1.0) * uStone.x) * (1.0 + cloud * 0.1);
+    vec3 tone = mix(vec3(1.05), uVein, clamp(strata * 0.5 + wisp * 0.2, 0.0, 1.0) * uStone.x) * (1.0 + cloud * 0.1);
     if (pixel < 0.01) {
       grain = (gardenSwell(p * 210.0).x - 0.5) * (1.0 - smoothstep(0.0015, 0.005, pixel));
       crystal = smoothstep(0.72, 0.86, gardenSwell(p * 95.0 + 5.0).x) * (1.0 - smoothstep(0.003, 0.01, pixel));
@@ -407,7 +407,7 @@ export function createStoneMaterial(uniforms: GardenUniforms, kind: 'wall' | 'be
             vec2 off = at - cell - 0.5 - (vec2(gardenHash(cell + 71.0), gardenHash(cell + 97.0)) - 0.5) * (0.9 - 2.0 * wide);
             off = mat2(cos(lean), sin(lean), -sin(lean), cos(lean)) * off;
             float edge = stonePixel / size, chip = 1.0 - smoothstep(wide - edge, wide + edge, max(abs(off.x) * 1.15 + abs(off.y) * 0.4, abs(off.y) * 1.5));
-            vec3 tint = pick < 0.4 ? vec3(1.1) : pick < 0.8 ? mix(vec3(1.0), uVein, 0.4) : mix(vec3(1.0), uVein, 0.85);
+            vec3 tint = pick < 0.4 ? vec3(1.1) : pick < 0.8 ? mix(vec3(1.0), uVein, 0.25) : mix(vec3(1.0), uVein, 0.5);
             diffuseColor.rgb *= mix(vec3(1.0), tint, chip * step(0.3, gardenHash(cell + 13.0)) * (1.0 - smoothstep(0.25, 0.7, edge)) * 0.8);
           }
           stoneWet = smoothstep(0.0, 0.004, vBed.x);
@@ -433,13 +433,13 @@ export function createStoneMaterial(uniforms: GardenUniforms, kind: 'wall' | 'be
             }
           }
         ` : ''}
-        diffuseColor.rgb *= mix(vec3(1.0), ${kind === 'bed' ? 'vec3(0.94, 0.95, 0.95)' : 'vec3(0.74, 0.72, 0.69)'}, stoneWet);
+        diffuseColor.rgb *= mix(vec3(1.0), ${kind === 'bed' ? 'vec3(0.98)' : 'vec3(0.86, 0.87, 0.86)'}, stoneWet);
         diffuseColor.rgb = mix(diffuseColor.rgb, uInlay, stoneInlay);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor + (stoneTone.g - 0.95) * 0.25 + stoneTone.a * 0.2, 0.2, 1.0);
         roughnessFactor = mix(mix(roughnessFactor, 0.24, stoneWet * ${kind === 'bed' ? '0.4' : '0.9'}), 0.36, stoneInlay);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
-        metalnessFactor = mix(metalnessFactor, 1.0, stoneInlay);`)
+        metalnessFactor = mix(metalnessFactor, 0.7, stoneInlay);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           // Honed by hand: flat to a few thousandths of slope.
@@ -464,7 +464,7 @@ export function createStoneMaterial(uniforms: GardenUniforms, kind: 'wall' | 'be
         }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         ${kind === 'bed' ? /* glsl */ `
-          float gardenAo = mix(0.62, 1.0, smoothstep(-0.02, 0.24, vBed.y));
+          float gardenAo = mix(0.74, 1.0, smoothstep(-0.02, 0.24, vBed.y));
           float gardenLight = gardenCausticAt(vGardenWorld.xy, vBed.x);
         ` : /* glsl */ `
           vec2 gardenProbe = vGardenWorld.xy + stoneNormal.xy * 0.07;
@@ -476,7 +476,7 @@ export function createStoneMaterial(uniforms: GardenUniforms, kind: 'wall' | 'be
               // Faces rising from a basin: shaded by it near its floor, and lit
               // from below by sunlight thrown up off the water.
               float above = vGardenWorld.z - gardenWater.x;
-              gardenAo = mix(0.72, 1.0, smoothstep(-0.12, 0.3, above));
+              gardenAo = mix(0.82, 1.0, smoothstep(-0.12, 0.3, above));
               float thrown = gardenCausticAt(vec2(dot(vGardenWorld.xy, vec2(0.8, 0.6)), vGardenWorld.z * 1.4), 0.09);
               gardenLight = above < 0.0 ? gardenCausticAt(vGardenWorld.xy + vec2(vGardenWorld.z * 0.8), -above)
                 : 1.0 + (thrown - 1.0) * 0.28 * exp(-above * 5.0);

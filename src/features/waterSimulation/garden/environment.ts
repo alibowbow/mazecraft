@@ -29,11 +29,11 @@ export function createGardenSky(renderer: THREE.WebGLRenderer, options: SkyOptio
   const direction = new THREE.Vector3()
   // Radiances are balanced against the key light so that open shade keeps
   // about a third of full sunlight and stays cooler than it.
-  const zenith = new THREE.Color(0.17, 0.32, 0.66).lerp(new THREE.Color(0.24, 0.34, 0.58), warmth).lerp(new THREE.Color(0.86, 0.9, 0.96), smooth(0.6, 1, haze) * 0.75)
+  const zenith = new THREE.Color(0.27, 0.39, 0.63).lerp(new THREE.Color(0.24, 0.34, 0.58), warmth).lerp(new THREE.Color(0.86, 0.9, 0.96), smooth(0.6, 1, haze) * 0.75)
   const horizon = new THREE.Color(0.78, 0.88, 1.0).lerp(new THREE.Color(1.15, 0.82, 0.56), warmth).lerp(new THREE.Color(0.92, 0.94, 0.97), smooth(0.6, 1, haze) * (1 - warmth))
   const cloudLit = new THREE.Color(1.55, 1.48, 1.38).lerp(new THREE.Color(1.9, 1.3, 0.85), warmth)
   const cloudShade = new THREE.Color(0.62, 0.68, 0.78).lerp(new THREE.Color(0.72, 0.58, 0.56), warmth)
-  const ground = new THREE.Color(0.36, 0.32, 0.24).lerp(new THREE.Color(0.42, 0.3, 0.19), warmth)
+  const ground = new THREE.Color(0.44, 0.4, 0.29).lerp(new THREE.Color(0.42, 0.3, 0.19), warmth)
   const foliage = new THREE.Color(0.1, 0.13, 0.07)
   const color = new THREE.Color(), cloud = new THREE.Color()
   const billows = [latticeNoise(6, 6, 31), latticeNoise(13, 13, 32), latticeNoise(29, 29, 33), latticeNoise(61, 61, 34)]

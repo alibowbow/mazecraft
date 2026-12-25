@@ -40,34 +40,37 @@ export interface WaterThemePalette {
 // basin sculpted from a 2D maze is still glazed: floor and roughness are its own.
 export const WATER_THEMES: readonly WaterThemePalette[] = [
   {
-    id: 'porcelain', label: '트래버틴', color: '#dccfb9', background: STUDIO_BACKGROUND,
-    floor: '#f7f5f0', wall: '#dccfb9', wallSide: '#c8b89c', slab: '#bba98b',
-    edge: '#a08d6f', accent: '#00c8df', roughness: 0.16, metalness: 0,
+    id: 'porcelain', label: '백대리석', color: '#efe7d9', background: STUDIO_BACKGROUND,
+    floor: '#f7f5f0', wall: '#efe7d9', wallSide: '#ded2be', slab: '#cdbfa8',
+    edge: '#b19f83', accent: '#00c8df', roughness: 0.16, metalness: 0,
   },
   {
-    id: 'glacier', label: '청석', color: '#b7b9b7', background: STUDIO_BACKGROUND,
-    floor: '#eef1f1', wall: '#b7b9b7', wallSide: '#a0a3a2', slab: '#929595',
-    edge: '#7b7f7f', accent: '#00cde8', roughness: 0.13, metalness: 0,
+    id: 'glacier', label: '청석', color: '#dde3e2', background: STUDIO_BACKGROUND,
+    floor: '#eef1f1', wall: '#dde3e2', wallSide: '#c6cfcf', slab: '#b3bec0',
+    edge: '#93a1a5', accent: '#00cde8', roughness: 0.13, metalness: 0,
   },
   {
-    id: 'terrace', label: '사암', color: '#b69d88', background: STUDIO_BACKGROUND,
-    floor: '#f4e9de', wall: '#b69d88', wallSide: '#9d8470', slab: '#8f7662',
-    edge: '#7a6250', accent: '#00bed4', roughness: 0.22, metalness: 0,
+    id: 'terrace', label: '장미사암', color: '#ead0bc', background: STUDIO_BACKGROUND,
+    floor: '#f4e9de', wall: '#ead0bc', wallSide: '#d8b8a1', slab: '#c6a28a',
+    edge: '#a98069', accent: '#00bed4', roughness: 0.22, metalness: 0,
   },
   {
-    id: 'sage', label: '녹슬레이트', color: '#9b9f93', background: STUDIO_BACKGROUND,
-    floor: '#eef0e9', wall: '#9b9f93', wallSide: '#84897c', slab: '#787d70',
-    edge: '#64695d', accent: '#00c5e8', roughness: 0.18, metalness: 0,
+    id: 'sage', label: '옥석', color: '#d3dbc8', background: STUDIO_BACKGROUND,
+    floor: '#eef0e9', wall: '#d3dbc8', wallSide: '#bcc8b2', slab: '#a9b79f',
+    edge: '#87997f', accent: '#00c5e8', roughness: 0.18, metalness: 0,
   },
   {
-    id: 'basalt', label: '현무암', color: '#6b6b69', background: STUDIO_BACKGROUND,
-    floor: '#eceded', wall: '#6b6b69', wallSide: '#585856', slab: '#4d4d4b',
-    edge: '#3c3c3a', accent: '#00d4ec', roughness: 0.18, metalness: 0,
+    id: 'basalt', label: '점판암', color: '#77797a', background: STUDIO_BACKGROUND,
+    floor: '#eceded', wall: '#77797a', wallSide: '#626567', slab: '#54585a',
+    edge: '#414547', accent: '#00d4ec', roughness: 0.18, metalness: 0,
   },
 ];
 
-/** Walls stored from the former bright palette take the stone that replaced them. */
-const FORMER_WALLS: Record<string, WaterTheme> = { '#f7f5f0': 'porcelain', '#30baff': 'glacier', '#ff7848': 'terrace', '#19d98b': 'sage', '#397eff': 'basalt' };
+/** Walls stored from a former palette (glazed, then dull stone) take the stone that replaced them. */
+const FORMER_WALLS: Record<string, WaterTheme> = {
+  '#f7f5f0': 'porcelain', '#30baff': 'glacier', '#ff7848': 'terrace', '#19d98b': 'sage', '#397eff': 'basalt',
+  '#dccfb9': 'porcelain', '#b7b9b7': 'glacier', '#b69d88': 'terrace', '#9b9f93': 'sage', '#6b6b69': 'basalt',
+};
 
 function upgradeWallColor(color: string | null | undefined): string | null | undefined {
   const former = color ? FORMER_WALLS[color.toLowerCase()] : undefined;

@@ -79,18 +79,6 @@ function needleGeometry(count: number, spread: number, width: number): THREE.Buf
   return meshed(positions, index, shades)
 }
 
-/** A maple leaf: five pointed lobes with drooping tips, along +Z facing +Y. */
-function mapleGeometry(): THREE.BufferGeometry {
-  const positions = [0, 0.03, 0.3], shades = [0.92, 0.92, 0.92], index: number[] = []
-  const rim: [number, number][] = [[-2.75, 0.3]]
-  ;[[-1.75, 0.62], [-0.85, 0.92], [0, 1.05], [0.85, 0.92], [1.75, 0.62]].forEach(([a, r], i) => { rim.push([a, r]); if (i < 4) rim.push([a + 0.44, 0.36]) })
-  rim.push([2.75, 0.3])
-  for (const [a, r] of rim) { positions.push(Math.sin(a) * r * 0.62, -r * r * 0.14, 0.3 + Math.cos(a) * r * 0.62); shades.push(1.08, 1.08, 1.08) }
-  for (let i = 1; i < rim.length; i++) index.push(0, i, i + 1)
-  index.push(0, rim.length, 1)
-  return meshed(positions, index, shades)
-}
-
 const lump = (x: number, y: number, z: number) => Math.sin(x * 3.7 + y * 2.9 + 0.7) * Math.cos(y * 3.3 - z * 4.1) * 0.6 + Math.sin(x * 7.9 - z * 6.3 + 2.1) * Math.cos(y * 8.7 + x * 2.2) * 0.4
 
 /** A billowy cushion of foliage: unit half-widths, flat underneath. */
@@ -172,7 +160,7 @@ export function createStoneMaterial(moss = 0.5): THREE.MeshStandardMaterial {
         diffuseColor.rgb *= 0.9 + 0.1 * stoneCloud + (stoneBed - 0.5) * 0.12 + (stoneGrain - 0.5) * 0.24 * stoneFine;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.60, 0.58, 0.47), smoothstep(0.66, 0.78, stoneNoise(vStone * 13.0 + 5.0)) * 0.35);
         float stoneTop = normalize(vStoneNormal).z + (stoneNoise(vStone * 9.0 + 11.0) - 0.5) * 0.9 + (stoneCloud - 0.5) * 0.6;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.235, 0.11) * (0.75 + 0.5 * stoneGrain), smoothstep(0.92, 1.2, stoneTop) * uStoneMoss);`)
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.34, 0.09) * (0.75 + 0.5 * stoneGrain), smoothstep(0.92, 1.2, stoneTop) * uStoneMoss);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize(normal + (vec3(stoneNoise(vStone * 31.0), stoneNoise(vStone * 31.0 + 7.0), stoneNoise(vStone * 31.0 + 19.0)) - 0.5) * 0.45 * stoneFine);`)
   }
@@ -324,7 +312,7 @@ export function lotusGeometry(s: number, seed: number, clear: (x: number, y: num
     for (let i = 0; i < shades.count; i++) shades.setXYZ(i, shades.getX(i) * color.r, shades.getY(i) * color.g, shades.getZ(i) * color.b)
     parts.push(geometry.applyMatrix4(new THREE.Matrix4().compose(at, turn, vec(size, size, size))))
   }
-  const green = new THREE.Color('#7f9a66'), olive = new THREE.Color('#9aa36a')
+  const green = new THREE.Color('#5fa963'), olive = new THREE.Color('#9cc661')
   for (let tries = 0; tries < 90 && placed.length < 7; tries++) {
     const r = (placed.length < 2 ? roll(0.17, 0.22) : roll(0.09, 0.16)) * s, a = roll(0, 6.283), d = Math.sqrt(roll()) * 0.46 * s, x = Math.cos(a) * d, y = Math.sin(a) * d
     if (!clear(x, y, r) || placed.some(pad => Math.hypot(pad.x - x, pad.y - y) < (pad.r + r) * 0.98)) continue
@@ -338,7 +326,7 @@ export function lotusGeometry(s: number, seed: number, clear: (x: number, y: num
     stem.deleteAttribute('uv')
     stem.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(stem.getAttribute('position').count * 3).fill(1), 3))
     put(stem, vec(at.x, at.y, tall / 2), 1, green)
-    put(lotusBloomGeometry(), at, size, new THREE.Color('#fbf1ee'), 0.15)
+    put(lotusBloomGeometry(), at, size, new THREE.Color('#ffdbe6'), 0.15)
   })
   const plant = mergeGeometries(parts, false)!
   parts.forEach(part => part.dispose())
@@ -403,7 +391,7 @@ interface Batch { matrices: number[]; colors: number[]; crowns: number[] }
 const batch = (): Batch => ({ matrices: [], colors: [], crowns: [] })
 
 /**
- * Garden planting: pruned pines, maples, cypresses, olives, low shrubs,
+ * Garden planting: pruned pines, cherries, cypresses, olives, low shrubs,
  * grasses, flowers, ferns, boulders and stone lanterns. Every kind of
  * leaf is one instanced mesh and all wood is one merged mesh, so a whole
  * garden costs a handful of draw calls; leaves are lit as part of their
@@ -503,7 +491,7 @@ export class GardenPlants {
       this.limb([from, from.clone().lerp(tip, 0.4).add(bend).add(vec(0, 0, -0.05 * s)), from.clone().lerp(tip, 0.75).addScaledVector(bend, 0.5).add(vec(0, 0, -0.03 * s)), tip], 0.036 * s, 0.014 * s, bark, 6)
       pads.push({ at: tip, r: r * s * roll(0.92, 1.1) })
     }
-    const dark = new THREE.Color('#4d5d3a'), light = new THREE.Color('#758450')
+    const dark = new THREE.Color('#3f7a42'), light = new THREE.Color('#86b954')
     for (const pad of pads) {
       const lobes = 3 + (pad.r > 0.25 * s ? 1 : 0), start = roll(0, 6.283)
       for (let i = 0; i < lobes; i++) {
@@ -524,9 +512,9 @@ export class GardenPlants {
     }
   }
 
-  /** A Japanese maple, about 1.8 m: forking grey limbs under airy tiers of rust-red leaves. */
+  /** A cherry in full bloom, about 1.8 m: forking dark limbs under airy tiers of blossom. */
   private maple(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    const bark = new THREE.Color('#857668'), warm = new THREE.Color('#b5613c'), deep = new THREE.Color('#8a3a30'), gold = new THREE.Color('#c99355')
+    const bark = new THREE.Color('#7a6058'), pale = new THREE.Color('#ffe9ee'), rose = new THREE.Color('#f59dba'), bud = new THREE.Color('#d9658f')
     const heart = root.clone().add(vec(0, 0, 1.2 * s)), sprays: { at: V3; r: number }[] = []
     const grow = (from: V3, direction: V3, length: number, radius: number, level: number) => {
       const bow = vec(roll(-1, 1), roll(-1, 1), roll(-0.2, 0.6)).multiplyScalar(length * 0.13)
@@ -545,23 +533,23 @@ export class GardenPlants {
     this.limb([root.clone().add(vec(0, 0, -0.15 * s)), root.clone().addScaledVector(lean, 0.12 * s)], 0.075 * s, 0.052 * s, bark, 8)
     grow(root.clone().addScaledVector(lean, 0.1 * s), lean, 0.52 * s, 0.053 * s, 3)
     for (const { at, r } of sprays) {
-      const count = Math.round(56 * (r / (0.27 * s)) ** 2), own = roll(0, 1)
+      const count = Math.round(84 * (r / (0.27 * s)) ** 2), own = roll(0, 1)
       for (let k = 0; k < count; k++) {
         const a = k * 2.399963 + own * 6, d = Math.sqrt((k + 0.5) / count) * r * roll(0.85, 1.15)
         const place = at.clone().add(vec(Math.cos(a) * d, Math.sin(a) * d, (roll(-0.24, 0.3) - 0.35 * (d / r) ** 2) * r))
         const crown = place.clone().sub(heart).multiplyScalar(1 / s).add(vec(0, 0, 0.7)).normalize()
-        const size = 0.092 * s * roll(0.75, 1.2)
-        // Leaves lie nearly level, tips drooping outwards.
-        const color = deep.clone().lerp(warm, Math.min(1, Math.max(0, own * 0.5 + roll(0, 0.7)))).lerp(gold, roll(0, 1) > 0.9 ? 0.5 : 0)
-        const out = vec(Math.cos(a + roll(-0.8, 0.8)), Math.sin(a + roll(-0.8, 0.8)), roll(-0.65, 0.05))
-        this.put('maple-leaves', place, out, roll(-0.5, 0.5) + Math.PI, vec(size, size, size), color, crown)
+        const size = 0.052 * s * roll(0.75, 1.25)
+        // Flowers face up and outwards, paler where the sun reaches them.
+        const color = rose.clone().lerp(pale, Math.min(1, Math.max(0, own * 0.35 + roll(0, 0.75)))).lerp(bud, roll(0, 1) > 0.9 ? 0.6 : 0)
+        const out = vec(Math.cos(a) * 0.7 + roll(-0.7, 0.7), Math.sin(a) * 0.7 + roll(-0.7, 0.7), roll(0.2, 1))
+        this.put('blossoms', place, out, roll(0, 6.283), vec(size, size, size), color, crown)
       }
     }
   }
 
   /** An Italian cypress, about 2.2 m: a slim dark flame. */
   private cypress(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    const dark = new THREE.Color('#3e4d34'), light = new THREE.Color('#65774a'), tall = 2.2 * s, foot = 0.12 * s
+    const dark = new THREE.Color('#346b3f'), light = new THREE.Color('#6fa554'), tall = 2.2 * s, foot = 0.12 * s
     this.limb([root.clone().add(vec(0, 0, -0.15 * s)), root.clone().add(vec(0, 0, 0.4 * s))], 0.05 * s, 0.04 * s, new THREE.Color('#6f5b49'))
     const radius = (t: number) => 0.205 * s * Math.sin(Math.PI * (0.13 + 0.87 * t) ** 0.72) ** 0.8
     // Stacked cushions fill the inside; upright sprays make the surface.
@@ -579,7 +567,7 @@ export class GardenPlants {
 
   /** An old olive, about 1.5 m: a twisted trunk and a loose, silvery crown. */
   private olive(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    const bark = new THREE.Color('#8b7c69'), grey = new THREE.Color('#97a183'), green = new THREE.Color('#6c7a4f'), heading = roll(0, 6.283)
+    const bark = new THREE.Color('#8b7c69'), grey = new THREE.Color('#b3cc9a'), green = new THREE.Color('#6f9c55'), heading = roll(0, 6.283)
     const at = (r: number, a: number, h: number) => root.clone().add(vec(Math.cos(heading + a) * r * s, Math.sin(heading + a) * r * s, h * s))
     const crotch = at(0.1, 0.8, 0.46)
     this.limb([at(0, 0, -0.14), at(0.02, 0, 0.05), at(0.07, 0.2, 0.25), crotch], 0.1 * s, 0.06 * s, bark, 9)
@@ -605,7 +593,7 @@ export class GardenPlants {
 
   /** A rosemary cushion, about half a metre. */
   private rosemary(root: V3, s: number, roll: ReturnType<typeof dice>, ground: (x: number, y: number) => number) {
-    const dark = new THREE.Color('#52633f'), light = new THREE.Color('#8b9a70'), bloom = new THREE.Color('#a9a6cf')
+    const dark = new THREE.Color('#4b7f47'), light = new THREE.Color('#93bd72'), bloom = new THREE.Color('#a79af0')
     this.put('foliage-cushions', root.clone().add(vec(0, 0, 0.03 * s)), Z, roll(0, 6.283), vec(0.19 * s, 0.19 * s, 0.27 * s), dark.clone().multiplyScalar(0.7), Z)
     for (let k = 0; k < 230; k++) {
       const u = 1 - (k + 0.5) / 230 * 1.04, a = k * 2.399963, w = Math.sqrt(Math.max(0, 1 - u * u)), out = vec(Math.cos(a) * w, Math.sin(a) * w, u), r = roll(0.17, 0.235) * s
@@ -617,7 +605,7 @@ export class GardenPlants {
 
   /** A clump of ornamental grass, about 0.7 m, with a few pale plumes. */
   private grass(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    const green = new THREE.Color('#8f9b68'), straw = new THREE.Color('#cfc08d'), plume = new THREE.Color('#e4d6b6')
+    const green = new THREE.Color('#8dbb58'), straw = new THREE.Color('#dcd98c'), plume = new THREE.Color('#fbeccb')
     for (let k = 0; k < 105; k++) {
       const a = k * 2.399963, inner = Math.sqrt((k + 0.5) / 105), length = roll(0.48, 0.82) * s * (1.06 - 0.3 * inner), out = vec(Math.cos(a), Math.sin(a), 0)
       const at = root.clone().addScaledVector(out, 0.085 * s * inner).add(vec(0, 0, -0.02 * s))
@@ -631,9 +619,9 @@ export class GardenPlants {
     }
   }
 
-  /** A low drift of white and lavender flowers, about half a metre across. */
+  /** A low drift of spring flowers, mostly of one colour, about half a metre across. */
   private flowers(root: V3, s: number, roll: ReturnType<typeof dice>, ground: (x: number, y: number) => number) {
-    const green = new THREE.Color('#7d8c58'), palette = ['#f6f2ea', '#f3eef4', '#b9abd8', '#a596cc', '#efe6f2'].map(name => new THREE.Color(name))
+    const green = new THREE.Color('#74ab50'), palette = ['#fffaf0', '#ff9fb8', '#b79bf2', '#ffd45e', '#ffc3d3'].map(name => new THREE.Color(name))
     const spot = () => { const a = roll(0, 6.283), r = Math.sqrt(roll()) * 0.27 * s, px = root.x + Math.cos(a) * r, py = root.y + Math.sin(a) * r; return { a, r, at: vec(px, py, ground(px, py) - 0.01) } }
     const domed = (r: number) => 0.13 * s * Math.sqrt(Math.max(0, 1 - (r / (0.31 * s)) ** 2))
     for (let k = 0; k < 120; k++) {
@@ -653,13 +641,13 @@ export class GardenPlants {
   }
 
   private lantern(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    this.put('stone-lanterns', root, Z, roll(-0.3, 0.3), vec(s, s, s), new THREE.Color('#b3ab9c'))
+    this.put('stone-lanterns', root, Z, roll(-0.3, 0.3), vec(s, s, s), new THREE.Color('#d8d0c0'))
     this.put('lantern-light', root.clone().add(vec(0, 0, 0.668 * s)), Z, 0, vec(s, s, s), new THREE.Color('#ffd9a0'))
   }
 
   /** A fern, about 0.9 m across: arching fronds unrolling from one crown. */
   private fern(root: V3, s: number, roll: ReturnType<typeof dice>) {
-    const base = new THREE.Color('#7f9360'), stalk = new THREE.Color('#7c7a4a')
+    const base = new THREE.Color('#7fb552'), stalk = new THREE.Color('#86944a')
     const fronds = 12
     for (let k = 0; k < fronds; k++) {
       const a = k * 2.399963 + roll(-0.2, 0.2), young = k >= 8, length = (young ? roll(0.24, 0.42) : roll(0.4, 0.64)) * s, out = vec(Math.cos(a), Math.sin(a), 0), side = vec(-out.y, out.x, 0)
@@ -688,7 +676,7 @@ export class GardenPlants {
       const px = root.x + Math.cos(a) * d, py = root.y + Math.sin(a) * d, high = r * (i ? roll(0.62, 0.78) : roll(0.72, 0.85))
       reach = Math.max(reach, d)
       // Bedded in the turf, not lying on it.
-      const color = new THREE.Color('#b4ada0').multiplyScalar(tone * roll(0.9, 1.08))
+      const color = new THREE.Color('#d3cabb').multiplyScalar(tone * roll(0.9, 1.08))
       this.put('boulders', vec(px, py, ground(px, py) + high * 0.34), vec(roll(-0.16, 0.16), roll(-0.16, 0.16), 1), roll(0, 6.283), vec(r * roll(1, 1.22), r * roll(0.8, 0.95), high), color)
     })
   }
@@ -701,7 +689,6 @@ export class GardenPlants {
       'foliage-cushions': [cushionGeometry, solid],
       'pine-needles': [() => needleGeometry(11, 0.95, 0.06), matt],
       sprays: [() => needleGeometry(9, 0.5, 0.085), matt],
-      'maple-leaves': [mapleGeometry, thin],
       leaves: [() => leafGeometry(0.13), thin],
       'fern-leaflets': [() => leafGeometry(0.16, 3, 0.1), thin],
       blades: [bladeGeometry, thin],

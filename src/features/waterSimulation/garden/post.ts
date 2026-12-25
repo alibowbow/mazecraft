@@ -29,12 +29,12 @@ export const GRADE = {
   /** View-space AO radius (m) and strength. */
   aoRadius: 0.4,
   aoIntensity: 3.2,
-  aoStrength: 0.8,
+  aoStrength: 0.62,
   /** Scene-referred threshold and soft knee of the bloom, and its mix. */
   bloomThreshold: 1.05,
   bloomKnee: 0.45,
-  bloomStrength: 0.12,
-  saturation: 1.06,
+  bloomStrength: 0.17,
+  saturation: 1.08,
   contrast: 0.14,
   shadowTint: [0.975, 0.995, 1.03] as const,
   highlightTint: [1.02, 1.0, 0.975] as const,

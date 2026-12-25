@@ -400,9 +400,9 @@ export function gardenTerrain(layout: GardenLayout): Terrain {
 // ---------------------------------------------------------------------------
 // Meshes
 
-/** Colours of the ground; muted so porcelain and water stay the brightest things. */
+/** Colours of the ground: fresh spring turf under pale stone. */
 const GROUND = {
-  turf: '#a9af89', moss: '#919b75', straw: '#bbb492', gravel: '#c6bdac', soil: '#86705a', rock: '#c0b6a6', paving: '#bdb5a6',
+  turf: '#a6c488', moss: '#8ab274', straw: '#cfd39c', gravel: '#eee5d3', soil: '#a07a58', rock: '#d9d0c1', paving: '#e2dacb',
 }
 
 const GROUND_GLSL = /* glsl */ `
@@ -822,7 +822,27 @@ export function flowerSpots(layout: GardenLayout, terrain: Terrain): { at: Vec2;
       spots.push({ at, scale: 0.75 + hash2(i + 9, j + 9) * 0.45 })
     }
   }
-  return spots
+  return [...spots, ...wildflowers(layout, terrain)]
+}
+
+/** Drifts of wildflowers in the open lawn, clear of basins, paths, stones and other plants. */
+function wildflowers(layout: GardenLayout, terrain: Terrain): { at: Vec2; scale: number }[] {
+  const { grid, inland, open } = terrain, patches = (layout.design.landscape?.patches ?? []).map(patch => ({ outer: patch.outline, holes: [] } as Region))
+  const taken = [...steppingStones(layout, terrain).map(stone => stone.at), ...outcrops(layout, terrain).map(rock => rock.at), ...layout.design.plants.map(plant => plant.at)]
+  const spots: { at: Vec2; order: number }[] = []
+  for (let j = 0; j < grid.height; j += 3) for (let i = 0; i < grid.width; i += 3) {
+    const c = j * grid.width + i, at: Vec2 = [grid.x0 + i * CELL, grid.y0 + j * CELL]
+    if (open[c] < 0.55 || inland[c] < 0.5 || terrain.normal(at[0], at[1])[2] < 0.8) continue
+    if (patches.some(region => regionContains(region, at)) || taken.some(other => Math.hypot(other[0] - at[0], other[1] - at[1]) < 0.75)) continue
+    spots.push({ at, order: hash2(i + 3, j + 77) })
+  }
+  spots.sort((a, b) => a.order - b.order)
+  const chosen: { at: Vec2; scale: number }[] = []
+  for (const { at, order } of spots) {
+    if (chosen.length >= 8) break
+    if (chosen.every(other => Math.hypot(other.at[0] - at[0], other.at[1] - at[1]) > 1.9)) chosen.push({ at, scale: 0.8 + hash2(chosen.length, order * 99) * 0.4 })
+  }
+  return chosen
 }
 
 /** Boulders showing through the turf of the steeper banks, in loose clusters. */
