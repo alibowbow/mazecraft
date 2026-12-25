@@ -5,9 +5,9 @@ export type WaterLight = 'daylight' | 'golden' | 'studio';
 /** The workspace belongs to the studio, not to the selected maze material. */
 export const STUDIO_BACKGROUND = '#ffffff';
 export const STUDIO_IVORY_BACKGROUND = '#fffdf9';
-/** 3D stage: warm courtyard sand and the haze it fades into. */
-export const STUDIO_SAND = '#d9c3a3';
-export const STUDIO_HAZE = '#efe5d6';
+/** 3D stage: pale stone under a clear sky, and the haze it fades into. */
+export const STUDIO_SAND = '#cbdade';
+export const STUDIO_HAZE = '#e2eff2';
 
 export interface WaterLook {
   theme: WaterTheme;
